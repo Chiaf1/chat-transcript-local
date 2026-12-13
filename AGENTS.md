@@ -1,41 +1,50 @@
 # chat-transcript-local
 
-Registra una chiamata vocale da qualsiasi piattaforma (Discord, Meet, Teams…) su due tracce, il tuo microfono e l'audio in uscita, e ne ricava un transcript in italiano con i tempi. Tutto in locale: PipeWire per registrare, whisper.cpp per trascrivere, un piccolo programma Go per unire le tracce.
+Records a voice call from any platform (Discord, Meet, Teams, …) on two tracks, your microphone and the audio output, and turns it into a timestamped transcript. Everything is local: PipeWire to record, whisper.cpp to transcribe, a small Go program to merge the tracks.
 
-Sei un agente? Leggi questo file e il README. Il metodo di lavoro è quello di Daniele (repo `Chiaf1/playbook-agenti`, file `AGENTS.md`): se è nella sessione, seguilo; questa repo non lo ricopia.
+Are you an agent? Read this file and the README. The maintainer's working method is in the repo `Chiaf1/playbook-agenti`, file `AGENTS.md`. If it is in your session, follow it; this repo does not copy it.
 
-## Regole della repo
+## Repo rules
 
-1. **Niente audio, transcript o nomi reali nella repo.** Registrazioni e transcript stanno in `~/registrazioni/` (fuori da ogni repo). `scripts/controlla-dati.sh` blocca file audio, transcript, file sopra i 200 kB e le parole della lista privata `~/.config/chat-transcript-local/nomi-vietati.txt`.
-2. **Il consenso viene prima.** `scripts/registra.sh` non parte senza un "s" esplicito.
-3. **Niente servizi esterni.** Audio e testo non lasciano il PC; nessuno strumento con telemetria.
-4. **Nomi e dispositivi sono parametri**, mai scritti nel codice. Il microfono è una sorgente fisica scelta in `~/.config/chat-transcript-local/config` (`microfono=<node.name>`), mai quella predefinita: un filtro come EasyEffects può esporre una sorgente virtuale che contiene anche l'audio in uscita. L'uscita è il monitor dell'uscita predefinita.
+1. **No audio, transcripts or real names in the repo.** Recordings and transcripts live in `recordings_dir` (default `~/recordings`), outside any repo. `scripts/check-repo.sh` blocks:
+   - audio and transcript files;
+   - files over 200 kB;
+   - absolute home paths;
+   - words from the private list `~/.config/chat-transcript-local/forbidden-words.txt`.
+2. **Consent comes first.** `scripts/record.sh` does not start without an explicit `y`.
+3. **No external services.** Audio and text never leave the PC; no tool with telemetry.
+4. **Names and devices are parameters**, never written in the code. The microphone is a physical source chosen in `~/.config/chat-transcript-local/config` (`microphone=<node.name>`), never the default source: a filter such as EasyEffects can expose a virtual source that also carries the audio output. The output is the monitor of the default sink.
+5. **Scripts delete only through `safe_rm`** (in `scripts/config.sh`). It accepts only paths under a `mktemp` folder or under a `pieces-*` folder of a recording.
 
-## Comando di verifica
+## Verification command
 
 ```bash
 make check
 ```
 
-Lancia shellcheck, gofmt, go vet e go test. L'hook `hooks/pre-commit` lancia `scripts/controlla-dati.sh` e poi `make check`. Si attiva una volta per clone con `git config core.hooksPath hooks`. Se `git config --get core.hooksPath` non stampa `hooks`, lancia entrambi a mano prima di ogni commit.
+It runs ShellCheck, gofmt, go vet, go test, `scripts/check-repo.sh` and `scripts/test-checks.sh`.
 
-## Criterio di successo (scritto il 2026-12-13, prima delle prove)
+- **Hooks:** `hooks/pre-commit` runs `make check`, and `hooks/commit-msg` checks the commit message against the private list. Enable them once per clone with `git config core.hooksPath hooks`. If `git config --get core.hooksPath` does not print `hooks`, run `make check` by hand before every commit.
+- **CI:** GitHub Actions (`.github/workflows/check.yml`) runs `make check` with `CI=true`, which skips only the private-list check.
 
-Su una registrazione finta di circa 5 minuti, in italiano, a due voci:
+## Success criterion (written on 2026-12-13, before the tests)
 
-- la procedura sono 2 comandi: `scripts/registra.sh` e `scripts/trascrivi.sh`;
-- gira a rete staccata;
-- tempo di trascrizione ≤ 0,5 × la durata dell'audio, con il modello scelto;
-- VRAM di picco < 6 GB (6144 MiB) sopra il desktop;
-- 3 frasi su 3 giuste, controllate a mano da Daniele sull'audio.
+On a fake recording of about 5 minutes, in Italian, with two voices:
 
-Si cambia solo prima di una prova, mai dopo averne visto i numeri.
+- the procedure is 2 commands: `scripts/record.sh` and `scripts/transcribe.sh`;
+- it runs with the network disconnected;
+- transcription time ≤ 0.5 × the audio duration, with the chosen model;
+- peak VRAM < 6 GB (6144 MiB) above the desktop;
+- 3 sentences out of 3 correct, checked by ear by the maintainer.
 
-## Correzione → controllo
+It may change only before a test, never after seeing the numbers.
 
-Se Daniele corregge due volte la stessa cosa, si propone un controllo (struttura, tipo, lint con un messaggio che dice cosa fare, test) con la sua riga qui sotto; il testo solo se nessun controllo può farlo.
+## Correction → check
 
-| Correzione | Controllo |
+When the maintainer corrects the same thing twice, propose a check, with its row below: a structure, a type, a lint whose message says what to do, or a test. Plain text only if no check can do it.
+
+| Correction | Check |
 |---|---|
-| Audio, transcript o nomi reali non entrano nella repo | `scripts/controlla-dati.sh` nell'hook |
-| La traccia del microfono non deve contenere l'audio in uscita | `registra.sh` rifiuta le sorgenti virtuali e, dopo 2 s, controlla con `pw-link -l` i collegamenti reali; se non sono microfono → io e monitor → altri, si ferma |
+| Audio, transcripts or real names do not enter the repo | `scripts/check-repo.sh` (media, names, home-paths) in `make check`, the hooks and CI |
+| The microphone track must not contain the audio output | `record.sh` refuses virtual sources, and after 2 s checks the real links with `pw-link -l`. If they are not microphone → me and monitor → others, it stops |
+| Scripts must not delete outside their own temporary files | `safe_rm`, and `check-repo.sh rm`, which fails on any `rm` in `scripts/` outside `safe_rm`; cases in `scripts/test-checks.sh` |

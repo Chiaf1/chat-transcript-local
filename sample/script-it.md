@@ -1,13 +1,14 @@
-# Copione della prova (inventato)
+# Test script (invented, in Italian)
 
-Una finta discovery di circa 5 minuti tra **A** (chi registra, al microfono) e **B** (l'altra persona, nella traccia in uscita). Nomi, azienda e numeri sono inventati.
+A fake discovery call of about 5 minutes between **A** (the person recording, on the microphone) and **B** (the other person, on the output track). Names, company and numbers are invented. The dialogue is in Italian because the tool was tested on Italian calls.
 
-Come si usa, a due voci da soli:
-1. Registra solo le battute di B in un file, dal microfono fisico (come `registra.sh`): mentre registri, le battute di A le leggi a mente, così restano le pause giuste.
-   `pw-record --target "$(sed -n 's/^microfono=//p' ~/.config/chat-transcript-local/config)" -P '{ node.dont-move=true }' ~/registrazioni/voce-b.wav` (Ctrl-C alla fine).
-2. Avvia `scripts/registra.sh prova-finta`; in un altro terminale fai partire `pw-play ~/registrazioni/voce-b.wav` e leggi ad alta voce le battute di A nelle pause. Ctrl-C su `registra.sh` alla fine.
+How to use it with two voices, on your own:
+1. Record only B's lines to a file, from the physical microphone (as `record.sh` does). While recording, read A's lines in your head, so the pauses stay right.
+   `pw-record --target "$(sed -n 's/^microphone=//p' ~/.config/chat-transcript-local/config)" -P '{ node.dont-move=true }' ~/recordings/voice-b.wav` (Ctrl-C at the end).
+   The folder must exist already: `mkdir -p ~/recordings`.
+2. Start `scripts/record.sh fake-call`. In another terminal, play `pw-play ~/recordings/voice-b.wav` and read A's lines aloud in the pauses. Ctrl-C on `record.sh` at the end.
 
-Si legge con calma, senza correre. Le battute numerate servono a ritrovare le frasi da controllare.
+Read calmly, without rushing. The numbered lines help you find the sentences to check.
 
 ---
 
