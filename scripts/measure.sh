@@ -10,8 +10,11 @@ export LC_NUMERIC=C # decimal point for printf and bc, whatever the locale
 dir="$1"
 model="${2:-large-v3-turbo}"
 here="$(cd "$(dirname "$0")" && pwd)"
-samples=$(mktemp)
-trap 'rm -f "$samples"' EXIT
+# shellcheck source=scripts/config.sh
+. "$here/config.sh"
+tmp=$(mktemp -d)
+trap 'safe_rm "$tmp"' EXIT
+samples="$tmp/vram-samples.txt"
 
 vram() { nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1; }
 

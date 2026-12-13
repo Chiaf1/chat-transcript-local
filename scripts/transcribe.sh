@@ -46,7 +46,7 @@ done
 # the pieces together and a segment can run over the other person's turn, with a wrong
 # start time. One whisper-cli per track, so the model is loaded once.
 pieces="$dir/pieces-$model"
-rm -rf "$pieces"
+[ ! -e "$pieces" ] || safe_rm "$pieces"
 for t in me others; do
 	mkdir -p "$pieces/$t"
 	"$vad_bin" -vm "$models/ggml-silero-v6.2.0.bin" -vsd 1000 -np -f "$dir/$t.wav" 2>/dev/null |
@@ -65,7 +65,9 @@ for t in me others; do
 		"$cli" -m "$models/ggml-$model.bin" -l "$language" \
 			--vad -vm "$models/ggml-silero-v6.2.0.bin" -oj -np "${files[@]}"
 	fi
-	rm -f "$pieces/$t"/*.wav
+	for w in "$pieces/$t"/*.wav; do
+		[ ! -e "$w" ] || safe_rm "$w"
+	done
 done
 
 "$repo/bin/merge" -me "$pieces/me" -others "$pieces/others" \

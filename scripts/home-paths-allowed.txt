@@ -1,0 +1,6 @@
+# Home paths that may appear in scripts and docs: declared examples and defaults.
+# One prefix per line; any other ~/ path, and any absolute home path, fails check-repo.sh.
+~/.config/chat-transcript-local
+~/recordings
+~/src/whisper.cpp
+~/models/whisper

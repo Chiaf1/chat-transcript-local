@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 # Repo checks, run by `make check`, the git hooks and CI. They look at the git index
 # (what is tracked or about to be committed), not at the working tree.
-# Usage: scripts/check-repo.sh [home-paths|media|names|all]
+# Usage: scripts/check-repo.sh [home-paths|media|names|rm|all]
 #        scripts/check-repo.sh message FILE   (commit-msg hook: names in the message)
 #
 #   home-paths  no absolute home path (/home/<user>, /Users/<user>) and no ~/ path
 #               except the prefixes in scripts/home-paths-allowed.txt
 #   media       no audio, whisper output or transcript tracked; no file over 200 kB
+#   rm          no rm command in scripts/ or hooks/ except the one inside safe_rm
+#               (scripts/config.sh): scripts delete only through safe_rm
 #   names       no word of the private list, in content or file names. The list is
 #               outside the repo. If it is missing the check fails, except with CI=true
 #               (GitHub Actions sets it), where there is no list and the check is skipped.
 set -euo pipefail
 
+# shellcheck source=scripts/config.sh
+. "$(cd "$(dirname "$0")" && pwd)/config.sh"
 cd "$(git rev-parse --show-toplevel)"
 allowed_file="scripts/home-paths-allowed.txt"
 words_file="${FORBIDDEN_WORDS:-${XDG_CONFIG_HOME:-$HOME/.config}/chat-transcript-local/forbidden-words.txt}"
@@ -81,9 +85,29 @@ no_list() {
 	return 1
 }
 
+check_rm() {
+	# The command name is built from pieces, so this file does not match itself.
+	local cmd="r""m" hits
+	local marker="# the only ${cmd} in scripts/"
+	# Every line in scripts/ and hooks/ where rm is used as a command, minus comment lines,
+	# minus the single line in scripts/config.sh that carries the marker (inside safe_rm).
+	hits=$(git grep --cached -n -I -E "(^|[[:space:];&|('\"\`{])${cmd}([[:space:]]|\$)" -- scripts hooks |
+		awk -v m="$marker" '
+			$0 ~ /^[^:]+:[0-9]+:[[:space:]]*#/ { next }
+			index($0, "scripts/config.sh:") == 1 && index($0, m) > 0 { next }
+			{ print }' || true)
+	if [ -n "$hits" ]; then
+		echo "rm: a script deletes without safe_rm (see scripts/config.sh):"
+		echo "$hits" | head -10
+		return 1
+	fi
+	echo "rm: ok"
+}
+
 # The private list without comments and blank lines, in a temporary file for grep -f.
 load_words() {
-	words=$(mktemp)
+	words_tmp=$(mktemp -d)
+	words="$words_tmp/words.txt"
 	grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$words_file" >"$words" || true
 }
 
@@ -107,7 +131,7 @@ check_names() {
 		fi
 	fi
 	[ "$bad" -eq 0 ] && echo "names: ok ($(wc -l <"$words") words)"
-	rm -f "$words"
+	safe_rm "$words_tmp"
 	return "$bad"
 }
 
@@ -123,7 +147,7 @@ check_message() {
 		echo "$hits" | head -5
 		bad=1
 	fi
-	rm -f "$words"
+	safe_rm "$words_tmp"
 	[ "$bad" -eq 0 ] && echo "message: ok"
 	return "$bad"
 }
@@ -132,16 +156,18 @@ case "${1:-all}" in
 home-paths) check_home_paths ;;
 media) check_media ;;
 names) check_names ;;
+rm) check_rm ;;
 message) check_message "$2" ;;
 all)
 	status=0
 	check_home_paths || status=1
 	check_media || status=1
+	check_rm || status=1
 	check_names || status=1
 	exit "$status"
 	;;
 *)
-	echo "usage: $0 [home-paths|media|names|all] | message FILE" >&2
+	echo "usage: $0 [home-paths|media|names|rm|all] | message FILE" >&2
 	exit 2
 	;;
 esac

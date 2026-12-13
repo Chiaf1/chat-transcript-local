@@ -4,8 +4,8 @@ check:
 	@test -z "$$(gofmt -l .)" || { echo "gofmt: files to format:"; gofmt -l .; exit 1; }
 	go vet ./...
 	go test ./...
-	scripts/check-repo.sh media
-	scripts/check-repo.sh names
+	scripts/check-repo.sh
+	scripts/test-checks.sh
 
 build:
 	go build -o bin/merge ./cmd/merge
