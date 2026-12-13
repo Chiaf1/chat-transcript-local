@@ -24,10 +24,17 @@ base=$((base / 20))
 nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -lms 100 >"$campioni" &
 p_smi=$!
 inizio=$(date +%s.%N)
-"$qui/trascrivi.sh" -m "$modello" "${@:3}" "$dir" >/dev/null 2>&1
+log="$dir/misura-$modello.log"
+esito=0
+"$qui/trascrivi.sh" -m "$modello" "${@:3}" "$dir" >"$log" 2>&1 || esito=$?
 fine=$(date +%s.%N)
 kill "$p_smi"
 wait "$p_smi" 2>/dev/null || true
+if [ "$esito" -ne 0 ]; then
+	echo "trascrivi.sh è uscito con $esito; ultime righe di $log:" >&2
+	tail -5 "$log" >&2
+	exit "$esito"
+fi
 
 picco=$(sort -n "$campioni" | tail -1)
 durata=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$dir/io.wav")
