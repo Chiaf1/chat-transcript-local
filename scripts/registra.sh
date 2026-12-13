@@ -71,7 +71,13 @@ if [ "$classe" != "Audio/Source false" ]; then
 fi
 
 # 2. Il consenso prima di registrare.
-read -r -p "$nome ha dato il consenso a registrare la chiamata? (s/N) " risposta
+if [ "$nome" = "Altri" ]; then
+	domanda="Tutte le persone in chiamata hanno dato il consenso a registrare? (s/N) "
+else
+	domanda="Tutte le persone in chiamata, compreso $nome, hanno dato il consenso a registrare? (s/N) "
+fi
+printf "%s" "$domanda" >&2
+read -r risposta
 if [ "$risposta" != "s" ] && [ "$risposta" != "S" ]; then
 	echo "Niente consenso, niente registrazione."
 	exit 1
@@ -92,7 +98,7 @@ mkdir "$dir"
 uscita=$(pactl get-default-sink)
 {
 	echo "inizio: $(date --iso-8601=seconds)"
-	echo "consenso: sì, dichiarato da chi registra per: $nome"
+	echo "consenso: sì, tutte le persone in chiamata (dichiarato da chi registra)"
 	echo "altri: $nome"
 	echo "microfono: $mic"
 	echo "uscita (monitor): $uscita"
