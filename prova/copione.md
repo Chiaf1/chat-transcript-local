@@ -3,8 +3,9 @@
 Una finta discovery di circa 5 minuti tra **A** (chi registra, al microfono) e **B** (l'altra persona, nella traccia in uscita). Nomi, azienda e numeri sono inventati.
 
 Come si usa, a due voci da soli:
-1. Registra solo le battute di B in un file, con le pause dove parla A: `pw-record --rate 16000 --channels 1 ~/registrazioni/voce-b.wav`.
-2. Avvia `scripts/registra.sh prova`, fai partire `pw-play ~/registrazioni/voce-b.wav` e leggi le battute di A nelle pause.
+1. Registra solo le battute di B in un file, dal microfono fisico (come `registra.sh`): mentre registri, le battute di A le leggi a mente, così restano le pause giuste.
+   `pw-record --target "$(sed -n 's/^microfono=//p' ~/.config/chat-transcript-local/config)" -P '{ node.dont-move=true }' ~/registrazioni/voce-b.wav` (Ctrl-C alla fine).
+2. Avvia `scripts/registra.sh prova-finta`; in un altro terminale fai partire `pw-play ~/registrazioni/voce-b.wav` e leggi ad alta voce le battute di A nelle pause. Ctrl-C su `registra.sh` alla fine.
 
 Si legge con calma, senza correre. Le battute numerate servono a ritrovare le frasi da controllare.
 
