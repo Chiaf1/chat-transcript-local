@@ -9,7 +9,7 @@ Sei un agente? Leggi questo file e il README. Il metodo di lavoro è quello di D
 1. **Niente audio, transcript o nomi reali nella repo.** Registrazioni e transcript stanno in `~/registrazioni/` (fuori da ogni repo). `scripts/controlla-dati.sh` blocca file audio, transcript, file sopra i 200 kB e le parole della lista privata `~/.config/chat-transcript-local/nomi-vietati.txt`.
 2. **Il consenso viene prima.** `scripts/registra.sh` non parte senza un "s" esplicito.
 3. **Niente servizi esterni.** Audio e testo non lasciano il PC; nessuno strumento con telemetria.
-4. **Nomi e dispositivi sono parametri**, mai scritti nel codice: si usano i dispositivi predefiniti di PipeWire.
+4. **Nomi e dispositivi sono parametri**, mai scritti nel codice. Il microfono è una sorgente fisica scelta in `~/.config/chat-transcript-local/config` (`microfono=<node.name>`), mai quella predefinita: un filtro come EasyEffects può esporre una sorgente virtuale che contiene anche l'audio in uscita. L'uscita è il monitor dell'uscita predefinita.
 
 ## Comando di verifica
 
@@ -38,3 +38,4 @@ Se Daniele corregge due volte la stessa cosa, si propone un controllo (struttura
 | Correzione | Controllo |
 |---|---|
 | Audio, transcript o nomi reali non entrano nella repo | `scripts/controlla-dati.sh` nell'hook |
+| La traccia del microfono non deve contenere l'audio in uscita | `registra.sh` rifiuta le sorgenti virtuali e, dopo 2 s, controlla con `pw-link -l` i collegamenti reali; se non sono microfono → io e monitor → altri, si ferma |
