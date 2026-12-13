@@ -1,7 +1,7 @@
 // unisci mette insieme i transcript JSON di whisper.cpp (opzione -oj) delle due tracce
 // in un solo transcript Markdown, in ordine di tempo, con chi parla preso dalla traccia.
 //
-// Uso: unisci -io io.json -altri altri.json [-nome-io Io] [-nome-altri Altri] > transcript.md
+// Uso: unisci -io io.json|cartella -altri altri.json|cartella [-nome-io Io] [-nome-altri Altri] > transcript.md
 package main
 
 import (
@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -82,9 +84,44 @@ func leggiFile(percorso, chi string) ([]Segmento, error) {
 	return seg, nil
 }
 
+// leggiPercorso legge un JSON solo, con tempi già assoluti, oppure una cartella di pezzi.
+// Ogni pezzo si chiama <inizio in ms>.wav.json: i suoi tempi sono relativi al pezzo,
+// quindi si somma l'inizio. Così un segmento non scavalca mai il turno dell'altra traccia.
+func leggiPercorso(percorso, chi string) ([]Segmento, error) {
+	info, err := os.Stat(percorso)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return leggiFile(percorso, chi)
+	}
+	file, err := filepath.Glob(filepath.Join(percorso, "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	var tutti []Segmento
+	for _, f := range file {
+		nome := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(f), ".json"), ".wav")
+		inizio, err := strconv.ParseInt(nome, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("%s: il nome deve essere l'inizio del pezzo in ms", f)
+		}
+		seg, err := leggiFile(f, chi)
+		if err != nil {
+			return nil, err
+		}
+		for i := range seg {
+			seg[i].DaMs += inizio
+			seg[i].AMs += inizio
+		}
+		tutti = append(tutti, seg...)
+	}
+	return tutti, nil
+}
+
 func main() {
-	fileIo := flag.String("io", "", "JSON di whisper-cli della traccia del microfono")
-	fileAltri := flag.String("altri", "", "JSON di whisper-cli della traccia in uscita")
+	fileIo := flag.String("io", "", "JSON di whisper-cli della traccia del microfono, o cartella di pezzi <inizio ms>.wav.json")
+	fileAltri := flag.String("altri", "", "JSON di whisper-cli della traccia in uscita, o cartella di pezzi <inizio ms>.wav.json")
 	nomeIo := flag.String("nome-io", "Io", "nome di chi parla al microfono")
 	nomeAltri := flag.String("nome-altri", "Altri", "nome di chi parla nella traccia in uscita")
 	flag.Parse()
@@ -92,12 +129,12 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	a, err := leggiFile(*fileIo, *nomeIo)
+	a, err := leggiPercorso(*fileIo, *nomeIo)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "unisci:", err)
 		os.Exit(1)
 	}
-	b, err := leggiFile(*fileAltri, *nomeAltri)
+	b, err := leggiPercorso(*fileAltri, *nomeAltri)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "unisci:", err)
 		os.Exit(1)

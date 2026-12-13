@@ -1,6 +1,9 @@
 package main
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -43,5 +46,55 @@ func TestUnisciInOrdineDiTempo(t *testing.T) {
 func TestJSONRottoDaErrore(t *testing.T) {
 	if _, err := leggi(strings.NewReader(`{"transcription": [`), "Io"); err == nil {
 		t.Error("mi aspettavo un errore su JSON troncato")
+	}
+}
+
+// Ogni pezzo è un file <inizio in ms>.wav.json con tempi relativi al pezzo:
+// unisci deve sommare l'inizio del pezzo e ordinare i turni come sono stati detti.
+func TestPezziConInizioNelNome(t *testing.T) {
+	base := t.TempDir()
+	scriviPezzo := func(cartella, nome, testo string, da, a int64) {
+		t.Helper()
+		dir := filepath.Join(base, cartella)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		j := fmt.Sprintf(`{"transcription":[{"offsets":{"from":%d,"to":%d},"text":" %s"}]}`, da, a, testo)
+		if err := os.WriteFile(filepath.Join(dir, nome), []byte(j), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Il caso visto nella prova: la risposta (68,99 s) cadeva prima della domanda (60,88 s).
+	scriviPezzo("altri", "0000048580.wav.json", "Il lunedì controllo i backup.", 0, 11000)
+	scriviPezzo("altri", "0000068990.wav.json", "Quasi tutto a mano.", 0, 9000)
+	scriviPezzo("io", "0000060880.wav.json", "E come li controlli?", 0, 5000)
+
+	a, err := leggiPercorso(filepath.Join(base, "io"), "Io")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := leggiPercorso(filepath.Join(base, "altri"), "Altri")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := scrivi(&out, unisci(a, b)); err != nil {
+		t.Fatal(err)
+	}
+	vuoi := "[00:00:48] Altri: Il lunedì controllo i backup.\n" +
+		"[00:01:00] Io: E come li controlli?\n" +
+		"[00:01:08] Altri: Quasi tutto a mano.\n"
+	if out.String() != vuoi {
+		t.Errorf("transcript diverso.\nho:\n%s\nvoglio:\n%s", out.String(), vuoi)
+	}
+}
+
+func TestPezzoConNomeSbagliatoDaErrore(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "senza-numero.wav.json"), []byte(`{"transcription":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := leggiPercorso(dir, "Io"); err == nil {
+		t.Error("mi aspettavo un errore su un pezzo senza inizio nel nome")
 	}
 }
