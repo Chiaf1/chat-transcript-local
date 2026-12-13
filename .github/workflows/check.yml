@@ -1,0 +1,23 @@
+# Runs `make check` on every push and pull request. No GPU, no models, no private list:
+# CI=true (set by GitHub Actions) makes check-repo.sh skip only the private-names check.
+name: check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      # Actions pinned to a full commit SHA, as GitHub's secure-use guide recommends.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # ShellCheck is preinstalled on the ubuntu-24.04 image (0.9.0 there, 0.11.0 locally).
+      - run: shellcheck --version
+      - run: make check
