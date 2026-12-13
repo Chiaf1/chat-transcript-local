@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# The commit message becomes public too: no word of the private list in it.
+set -euo pipefail
+scripts/check-repo.sh message "$1"

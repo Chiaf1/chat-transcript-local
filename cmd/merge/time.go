@@ -2,8 +2,8 @@ package main
 
 import "fmt"
 
-// formattaTempo scrive i millisecondi come [hh:mm:ss], il formato delle righe del transcript.
-func formattaTempo(ms int64) string {
+// formatTime writes milliseconds as [hh:mm:ss], the format of the transcript lines.
+func formatTime(ms int64) string {
 	if ms < 0 {
 		ms = 0
 	}

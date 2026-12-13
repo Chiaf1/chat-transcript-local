@@ -1,11 +1,13 @@
-.PHONY: check build
-
-# Un solo comando per tutti i controlli. Lo lancia anche hooks/pre-commit.
+# make check: everything that must hold before a commit, locally (hooks) and in CI.
 check:
-	shellcheck scripts/*.sh hooks/pre-commit
-	@test -z "$$(gofmt -l .)" || { echo "gofmt: file da formattare:"; gofmt -l .; exit 1; }
+	shellcheck -x scripts/*.sh hooks/*
+	@test -z "$$(gofmt -l .)" || { echo "gofmt: files to format:"; gofmt -l .; exit 1; }
 	go vet ./...
 	go test ./...
+	scripts/check-repo.sh media
+	scripts/check-repo.sh names
 
 build:
-	go build -o bin/unisci ./cmd/unisci
+	go build -o bin/merge ./cmd/merge
+
+.PHONY: check build

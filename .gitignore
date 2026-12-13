@@ -1,14 +1,15 @@
-# Registrazioni e transcript non entrano mai in questa repo.
+# Recordings and transcripts never enter this repo (scripts/check-repo.sh checks it too).
 *.wav
 *.mka
 *.flac
 *.ogg
 *.mp3
 *.opus
+*.m4a
 *.srt
 *.vtt
 *.json
 transcript*.md
-registrazioni/
-# Binari compilati
+recordings/
+# Built binaries
 bin/
