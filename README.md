@@ -13,7 +13,7 @@ Example output (two lines of the Italian test call, translated here):
 
 - **Works with any call app** (Discord, Meet, Teams, …). It records two things on your PC: your physical microphone and the PC's audio output. It never talks to the call app.
 - **Two separate tracks instead of diarization.** Your voice goes to `me.wav`, everyone else's to `others.wav`. Who is speaking comes from the track, so no speaker-recognition model is needed and it cannot guess wrong between you and the other side.
-- **Offline transcription** with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (Vulkan GPU acceleration) and the Silero VAD. Once the models are downloaded, it needs no network. This was tested with networking turned off, and inside a network namespace that has only a loopback interface; the output was byte-identical.
+- **Offline transcription** with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (Vulkan GPU acceleration) and the Silero VAD. Once the models are downloaded, it needs no network: the current version was run inside `unshare -rn` (a network namespace with only a loopback interface, where `curl` cannot connect), and the transcript had the same SHA256 as with the network.
 - **No telemetry, no accounts**, and every tool used is open source.
 
 ## Consent
@@ -92,9 +92,9 @@ On a fake two-voice call in Italian (275.8 s), with an RTX 2080 and the large-v3
 
 | Measure | Result |
 |---|---|
-| Transcription time / audio duration | 0.048 (13.4 s) |
-| Peak VRAM above the desktop | 1904 MiB |
-| Without network | same transcript, byte for byte |
+| Transcription time / audio duration | 0.051 (14.0 s) |
+| Peak VRAM above the desktop | 1934 MiB |
+| Without network (`unshare -rn`) | exit 0, same SHA256 as with the network |
 | Sentences checked by ear | 3 out of 3 correct |
 | Length of the two tracks | 275.84 s and 275.77 s |
 
