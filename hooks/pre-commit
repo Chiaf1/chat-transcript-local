@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Prima di ogni commit: i dati non entrano, poi tutti i controlli.
+# Si attiva una volta per clone: git config core.hooksPath hooks
+set -euo pipefail
+scripts/controlla-dati.sh
+make check

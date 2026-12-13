@@ -1,0 +1,14 @@
+# Registrazioni e transcript non entrano mai in questa repo.
+*.wav
+*.mka
+*.flac
+*.ogg
+*.mp3
+*.opus
+*.srt
+*.vtt
+*.json
+transcript*.md
+registrazioni/
+# Binari compilati
+bin/
