@@ -8,7 +8,7 @@ Registra una chiamata vocale e ne ricava un transcript con i tempi, **tutto sul 
 
 ## Requisiti
 
-- Linux con PipeWire (`pw-record`, `pw-link`, `pw-dump`), `jq`, Go.
+- Linux con PipeWire (`pw-record`, `pw-link`, `pw-dump`), `jq`, `ffmpeg`, Go.
 - Il microfono fisico in `~/.config/chat-transcript-local/config`, una riga `microfono=<node.name>`. Senza, `registra.sh` elenca le sorgenti fisiche e si ferma.
 - whisper.cpp compilato in `~/src/whisper.cpp` (o `WHISPER_CLI=<percorso di whisper-cli>`).
 - Modelli in `~/models/whisper/` (o `MODELLI_WHISPER=<cartella>`): `ggml-large-v3-turbo.bin`, `ggml-small.bin`, `ggml-silero-v6.2.0.bin`.
@@ -25,7 +25,7 @@ scripts/registra.sh -n Altri riunione    # Ctrl-C per fermare
 scripts/trascrivi.sh -n Altri ~/registrazioni/AAAA-MM-GG-HHMM-riunione
 ```
 
-Il risultato è `transcript.md` nella cartella della registrazione, con righe `[hh:mm:ss] Nome: testo`.
+Il risultato è `transcript-large-v3-turbo.md` nella cartella della registrazione, con righe `[hh:mm:ss] Nome: testo`.
 
 ## Licenza
 
