@@ -7,7 +7,12 @@ check:
 	scripts/check-repo.sh
 	scripts/test-checks.sh
 
+# What transcribe.sh shows while it works. Not in `check`: it fails until the task in
+# COMPITO-percentuale.md is done. Needs tmux, jq and ffmpeg.
+check-progress:
+	scripts/test-progress.sh
+
 build:
 	go build -o bin/merge ./cmd/merge
 
-.PHONY: check build
+.PHONY: check check-progress build

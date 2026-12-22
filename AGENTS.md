@@ -24,6 +24,8 @@ make check
 
 It runs ShellCheck, gofmt, go vet, go test, `scripts/check-repo.sh` and `scripts/test-checks.sh`.
 
+`make check-progress` tests what `transcribe.sh` shows while it works, with fake programs inside tmux. It is separate, because it fails until the task in `COMPITO-percentuale.md` is done.
+
 - **Hooks:** `hooks/pre-commit` runs `make check`, and `hooks/commit-msg` checks the commit message against the private list. Enable them once per clone with `git config core.hooksPath hooks`. If `git config --get core.hooksPath` does not print `hooks`, run `make check` by hand before every commit.
 - **CI:** GitHub Actions (`.github/workflows/check.yml`) runs `make check` with `CI=true`, which skips only the private-list check.
 
