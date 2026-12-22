@@ -7,7 +7,7 @@ Are you an agent? Read this file and the README. The maintainer's working method
 ## Repo rules
 
 1. **No audio, transcripts or real names in the repo.** Recordings and transcripts live in `recordings_dir` (default `~/recordings`), outside any repo. `scripts/check-repo.sh` blocks:
-   - audio and transcript files;
+   - audio, transcript and log files (a log holds the conversation too);
    - files over 200 kB;
    - absolute home paths;
    - words from the private list `~/.config/chat-transcript-local/forbidden-words.txt`.

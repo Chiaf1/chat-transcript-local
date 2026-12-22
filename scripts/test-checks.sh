@@ -80,6 +80,11 @@ git -C "$tmp/repo" add -f transcript-large-v3-turbo.md
 expect FAIL "transcript tracked" media
 
 fresh
+echo "[00:00:00.000 --> 00:00:02.000]   hello" >"$tmp/repo/transcribe-small.log"
+git -C "$tmp/repo" add -f transcribe-small.log
+expect FAIL "log with the conversation tracked" media
+
+fresh
 head -c 300000 /dev/zero >"$tmp/repo/big.bin"
 git -C "$tmp/repo" add big.bin
 expect FAIL "file over 200 kB" media
