@@ -288,9 +288,11 @@ monitor_loop() {
 }
 
 # whisper-cli runs once per track, with the same arguments as always; its whole output,
-# stdout and stderr, goes to the log, never to the terminal.
+# stdout and stderr, goes to the log, never to the terminal. The exec makes the caller
+# become whisper-cli itself: in the background, $! is whisper-cli's own pid, so Ctrl+C
+# kills exactly that process, and nothing sits between the script and it.
 run_whisper() {
-	"$cli" -m "$models/ggml-$model.bin" -l "$language" \
+	exec "$cli" -m "$models/ggml-$model.bin" -l "$language" \
 		--vad -vm "$models/ggml-silero-v6.2.0.bin" -oj -np "$@" >>"$log" 2>&1
 }
 
@@ -315,7 +317,7 @@ for t in me others; do
 		cli_pid=$!
 		wait "$cli_pid" || status=$?
 	else
-		run_whisper "${files[@]}" || status=$?
+		( run_whisper "${files[@]}" ) || status=$?
 	fi
 	if [ "$status" -ne 0 ]; then
 		# No 100%, no Done, no transcript: the last lines of the log say why.
