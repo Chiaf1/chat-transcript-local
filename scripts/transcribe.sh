@@ -222,6 +222,27 @@ json_last_text() {
 # rule: 100% is drawn only when the ok file appears, so it never appears when whisper-cli
 # fails after its last piece; until then the two lines stay as they were.
 monitor_pid=""
+cli_pid=""
+# Ctrl+C: whisper-cli and the monitor run in the background, and bash lets background
+# commands ignore SIGINT, so the signal does not stop them. The trap stops them itself:
+# the stop file ends the monitor, the kill ends whisper-cli, both are waited for, and the
+# script exits with a code other than 0. No Done, no 100%, no transcript, and nothing it
+# started keeps running.
+on_interrupt() {
+	if [ -n "${pieces:-}" ] && [ -d "$pieces" ]; then
+		: >"$pieces/stop" 2>/dev/null || true
+	fi
+	if [ -n "${cli_pid:-}" ]; then
+		kill "$cli_pid" 2>/dev/null || true
+		wait "$cli_pid" 2>/dev/null || true
+	fi
+	if [ -n "${monitor_pid:-}" ]; then
+		kill "$monitor_pid" 2>/dev/null || true
+		wait "$monitor_pid" 2>/dev/null || true
+	fi
+	exit 130
+}
+trap on_interrupt INT
 monitor_loop() {
 	local t f text found n prev sentence prev_sentence
 	prev=-1
