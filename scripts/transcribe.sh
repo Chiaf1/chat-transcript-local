@@ -128,6 +128,8 @@ drawn=0
 draw() {
 	local n="$1" sentence="$2" line1 line2
 	line1="$((n * 100 / total_pieces))% ($n/$total_pieces pieces)"
+	# Cut like the sentence, so a narrow terminal never wraps the progress line.
+	line1=$(cut_to "$term_cols" "$line1")
 	line2=$(cut_to "$term_cols" "$sentence")
 	if [ "$drawn" -eq 0 ]; then
 		drawn=1
