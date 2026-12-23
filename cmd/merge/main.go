@@ -1,7 +1,8 @@
 // merge combines the whisper.cpp JSON transcripts (option -oj) of the two tracks
 // into one Markdown transcript, in time order, with the speaker taken from the track.
 //
-// Usage: merge -me me.json|dir -others others.json|dir [-me-name Me] [-others-name Others] > transcript.md
+// Usage: merge [-last] -me me.json|dir -others others.json|dir [-me-name Me] [-others-name Others] > transcript.md
+// With -last it prints only the line of the sentence transcribed last (see last).
 package main
 
 import (
@@ -59,6 +60,19 @@ func merge(a, b []Segment) []Segment {
 	all := append(append([]Segment{}, a...), b...)
 	sort.SliceStable(all, func(i, j int) bool { return all[i].StartMs < all[j].StartMs })
 	return all
+}
+
+// last returns the segment transcribed last, or none if there is no text yet. whisper-cli
+// works on the whole track a before track b, each in time order: so it is the last segment
+// of b, or of a when b has none. It is not the last line in time order.
+func last(a, b []Segment) []Segment {
+	if len(b) > 0 {
+		return b[len(b)-1:]
+	}
+	if len(a) > 0 {
+		return a[len(a)-1:]
+	}
+	return nil
 }
 
 // write prints one line per segment: [hh:mm:ss] Speaker: text
@@ -124,6 +138,7 @@ func main() {
 	others := flag.String("others", "", "whisper-cli JSON of the output track, or a directory of <start ms>.wav.json pieces")
 	meName := flag.String("me-name", "Me", "speaker name for the microphone track")
 	othersName := flag.String("others-name", "Others", "speaker name for the output track")
+	onlyLast := flag.Bool("last", false, "print only the line of the sentence transcribed last")
 	flag.Parse()
 	if *me == "" || *others == "" {
 		flag.Usage()
@@ -139,7 +154,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "merge:", err)
 		os.Exit(1)
 	}
-	if err := write(os.Stdout, merge(a, b)); err != nil {
+	segs := merge(a, b)
+	if *onlyLast {
+		segs = last(a, b)
+	}
+	if err := write(os.Stdout, segs); err != nil {
 		fmt.Fprintln(os.Stderr, "merge:", err)
 		os.Exit(1)
 	}

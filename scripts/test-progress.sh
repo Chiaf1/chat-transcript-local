@@ -45,13 +45,14 @@ mkdir -p "$tmp/bin" "$tmp/models" "$tmp/plan"
 touch "$tmp/models/ggml-large-v3-turbo.bin" "$tmp/models/ggml-silero-v6.2.0.bin"
 
 # Speech pieces, "start end" in hundredths of a second, as the VAD prints them.
-printf '50 200\n300 450\n600 800\n900 1050\n1200 1400\n' >"$tmp/plan/me.txt"
+printf '50 200\n300 450\n650 800\n900 1050\n1200 1400\n' >"$tmp/plan/me.txt"
 printf '210 290\n500 590\n1500 1700\n' >"$tmp/plan/others.txt"
+# The third piece starts at 6.5 s and its second sentence 0.6 s later: 7.1 s, so [00:00:07].
 # Sentences of each piece, one per line: long, accented, with % and \, two in a piece, none.
 echo 'Buongiorno, cominciamo.' >"$tmp/plan/me-0000000500"
 # shellcheck disable=SC1112 # typographic apostrophes, on purpose
 echo 'Però così è già più difficile: perché la città è là, e l’età non c’entra, né oggi né lunedì, finché può andare avanti da sé.' >"$tmp/plan/me-0000003000"
-printf '%s\n' 'Prima frase del pezzo.' 'Il 50% dei casi, %s e \n compresi.' >"$tmp/plan/me-0000006000"
+printf '%s\n' 'Prima frase del pezzo.' 'Il 50% dei casi, %s e \n compresi.' >"$tmp/plan/me-0000006500"
 : >"$tmp/plan/me-0000009000"
 echo 'Ààèéìòù ÀÈÉÌÒÙ ààèéìòù ÀÈÉÌÒÙ ààèéìòù ÀÈÉÌÒÙ ààèéìòù ÀÈÉÌÒÙ ààèéìòù ÀÈÉÌÒÙ' >"$tmp/plan/me-0000012000"
 echo 'Eccomi, ti sento.' >"$tmp/plan/others-0000002100"
@@ -69,7 +70,8 @@ cat >"$tmp/expected.md" <<'END'
 [00:00:15] Others: Va bene, a domani.
 END
 
-# screen_ok DONE TOTAL WIDTH SENTENCE [end]: is the screen right after DONE pieces?
+# screen_ok DONE TOTAL WIDTH LINE [end]: is the screen right after DONE pieces? LINE is the
+# line of the transcript that the second row must show: [hh:mm:ss] Name: sentence.
 # Looks at the visible rows and at everything that scrolled away, or at the file $SCREEN.
 # A line longer than the terminal must be cut, with or without an ellipsis at its end.
 cat >"$tmp/screen.sh" <<'END'
@@ -122,6 +124,7 @@ screen_ok() {
 END
 
 # Fake VAD: prints the planned pieces of the track, in the format of whisper.cpp.
+# FAKE_SHIFT=n: every piece starts n hundredths of a second later.
 cat >"$tmp/bin/whisper-vad-speech-segments" <<'END'
 #!/usr/bin/env bash
 set -eu
@@ -134,7 +137,7 @@ t=$(basename "$f" .wav)
 case " ${FAKE_SILENT:-} " in *" $t "*) exit 0 ;; esac
 n=0
 while read -r from to; do
-	echo "Speech segment $n: start = $from.00, end = $to.00"
+	echo "Speech segment $n: start = $((from + ${FAKE_SHIFT:-0})).00, end = $((to + ${FAKE_SHIFT:-0})).00"
 	n=$((n + 1))
 done <"$FAKE/plan/$t.txt"
 END
@@ -163,7 +166,10 @@ done_n=$(cat "$RUN/done" 2>/dev/null || echo 0)
 last=$(cat "$RUN/last" 2>/dev/null || true)
 for f in "${files[@]}"; do
 	[ -s "$f" ] || { echo "fake: no audio in $f" >&2; exit 5; }
-	piece="$(basename "$(dirname "$f")")-$(basename "$f" .wav)"
+	track=$(basename "$(dirname "$f")")
+	start=$((10#$(basename "$f" .wav)))
+	piece="$track-$(printf '%010d' $((start - ${FAKE_SHIFT:-0} * 10)))"
+	case "$track" in me) name="${NAME_ME:-Me}" ;; *) name="${NAME_OTHERS:-Others}" ;; esac
 	echo "fake-stderr: piece $piece" >&2
 	if [ "$((done_n + 1))" = "${FAKE_FAIL_AT:-}" ]; then
 		echo "fake-stderr: about to stop" >&2
@@ -181,15 +187,16 @@ for f in "${files[@]}"; do
 		printf '[00:00:%02d.000 --> 00:00:%02d.000]   %s\n' $((ms / 1000)) $((ms / 1000 + 1)) "$s"
 		segments=$(jq -n --argjson a "$segments" --arg s " $s" --argjson ms $ms \
 			'$a + [{timestamps: {from: "00:00:00,000", to: "00:00:01,000"}, offsets: {from: $ms, to: ($ms + 1000)}, text: $s}]')
-		ms=$((ms + 1000))
-		last="$s"
+		sec=$(((start + ms) / 1000))
+		last=$(printf '[%02d:%02d:%02d] %s: %s' $((sec / 3600)) $((sec / 60 % 60)) $((sec % 60)) "$name" "$s")
+		ms=$((ms + 600))
 	done <"$FAKE/plan/$piece"
 	sleep 0.05
 	jq -n --argjson t "$segments" '{systeminfo: "fake", model: {type: "large", text: {ctx: 448, state: 1280}},
 		params: {language: "it"}, result: {language: "it"}, transcription: $t}' >"$f.json"
 	done_n=$((done_n + 1))
 	echo "$done_n" >"$RUN/done"
-	printf '%s\n' "$last" >"$RUN/last"
+	printf '%s\n' "$last" | tee -a "$RUN/shown" >"$RUN/last"
 	if [ "$done_n" = "${FAKE_FAIL_AFTER:-}" ]; then
 		sleep 1.5
 		echo "fake-stderr: about to stop" >&2
@@ -277,7 +284,7 @@ tty_run() {
 	cat >"$run/runner.sh" <<'END'
 [ "${START:-}" = top ] || for _ in $(seq 40); do echo; done
 status=0
-"$SCRIPT" "$REC" || status=$?
+"$SCRIPT" ${NAME_ME:+-i "$NAME_ME"} ${NAME_OTHERS:+-n "$NAME_OTHERS"} "$REC" || status=$?
 echo "$status" >"$RUN/status"
 exec sleep 600
 END
@@ -342,15 +349,24 @@ END
 
 status_is() { [ "$status" = "$1" ] || { echo "exit $status, expected $1"; tail -5 "$run/err" 2>/dev/null; return 1; }; }
 status_not_0() { case "$status" in 0 | timeout) echo "exit $status"; return 1 ;; esac; }
-same_transcript() { diff "$tmp/expected.md" "$rec/transcript-large-v3-turbo.md"; }
+same_transcript() { diff "${1:-$tmp/expected.md}" "$rec/transcript-large-v3-turbo.md"; }
 
 # no_late TOTAL: every piece was transcribed, and the screen was right after each one.
 no_late() {
 	[ ! -e "$run/late" ] || { cat "$run/late"; return 1; }
 	[ "$(cat "$run/done")" -eq "$1" ] || { echo "stopped after $(cat "$run/done") pieces of $1"; return 1; }
 }
-# final_ok TOTAL WIDTH PIECE: at the end the screen shows 100% and the last sentence, of PIECE.
-final_ok() { SCREEN="$run/screen" screen_ok "$1" "$1" "$2" "$(tail -1 "$tmp/plan/$3")" end; }
+# final_ok TOTAL WIDTH PIECE [EXPECTED]: at the end the screen shows 100% and the line of the
+# transcript with the last sentence, of PIECE.
+final_ok() { SCREEN="$run/screen" screen_ok "$1" "$1" "$2" "$(grep -F -- "$(tail -1 "$tmp/plan/$3")" "${4:-$tmp/expected.md}")" end; }
+# Every line that the screen had to show is a line of the transcript, time and name included.
+shown_in_transcript() {
+	local line
+	[ -s "$run/shown" ] || { echo "nothing was shown"; return 1; }
+	while IFS= read -r line; do
+		grep -qxF -- "$line" "$rec/transcript-large-v3-turbo.md" || { echo "not in the transcript: $line"; return 1; }
+	done <"$run/shown"
+}
 nothing_left() { [ -z "$left" ] || { echo "still running: $left"; return 1; }; }
 row_on_screen() { grep -qxF -- "$1" <(sed 's/ *$//' "$run/screen") || { echo "no row \"$1\" on the screen"; return 1; }; }
 no_control_codes() { ! LC_ALL=C grep -l -e $'\x1b' -e $'\r' "$run/out" "$run/err"; }
@@ -470,10 +486,30 @@ test_tty() {
 	check "after each piece: the two lines, in place, within 2 s" no_late 8
 	check "progress never goes back and ends at 100%" progress_history
 	check "at the end: 100%, the last sentence, no old sentences" final_ok 8 "$1" others-0000015000
+	check "the second line is always a line of the transcript" shown_in_transcript
 	check "Done line shown" done_on_screen
 	check "Done right under the two lines" done_under_lines
 	check "log complete" log_complete
 	check "nothing left running" nothing_left
+}
+
+# Everything 1 h 33 min 12 s later, and names with characters that printf would change.
+test_names() {
+	local line sec
+	echo "== names given with -i and -n, after more than one hour"
+	new_recording names
+	tty_run 80 FAKE_SHIFT=559200 NAME_ME='Host %s' NAME_OTHERS='Guest\n 2'
+	while IFS= read -r line; do
+		sec=$((12 + 10#${line:7:2}))
+		line="[01:33:$sec]${line:10}"
+		line="${line/] Me: /] Host %s: }"
+		printf '%s\n' "${line/] Others: /] Guest\\n 2: }"
+	done <"$tmp/expected.md" >"$run/expected"
+	check "exit 0" status_is 0
+	check "transcript as expected" same_transcript "$run/expected"
+	check "after each piece: the two lines, with time and name" no_late 8
+	check "at the end: the last line of the transcript" final_ok 8 80 others-0000015000 "$run/expected"
+	check "the second line is always a line of the transcript" shown_in_transcript
 }
 
 test_fail_pipe() {
@@ -588,6 +624,7 @@ scenario tty60 test_tty 60
 scenario tty37 test_tty 37
 scenario tty14 test_tty 14
 scenario tty80 test_tty 80 top
+scenario names test_names
 scenario failpipe test_fail_pipe
 scenario failtty test_fail_tty
 scenario faillast test_fail_last

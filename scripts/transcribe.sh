@@ -84,7 +84,8 @@ total_pieces=$((me_pieces + others_pieces))
 #
 # With stdout a terminal: two lines, redrawn in place. The top line is the progress, the
 # finished pieces of both tracks together; the bottom line is the last transcribed
-# sentence, cut to the terminal width so that it never wraps. Nothing else that
+# sentence as the transcript will have it, "[hh:mm:ss] Name: text", cut to the terminal
+# width so that it never wraps. Nothing else that
 # whisper-cli prints reaches the terminal: its whole output, stderr included, goes to the
 # log. The count comes from the <piece>.wav.json files that whisper-cli writes as soon
 # as a piece is finished, so the lines are up to date within 2 s of a piece.
@@ -142,78 +143,12 @@ draw() {
 	printf '\r\033[K%s' "$line2"
 }
 
-# json_last_text FILE: the last "text" of a whisper-cli JSON, unescaped, on stdout.
-# Exits 0 when it printed a text, 1 when the JSON has no text (a piece without speech),
-# 2 when the file is not a complete JSON yet: whisper-cli writes it while the piece is
-# still being processed, and a half-written file must not be read.
-json_last_text() {
-	awk '
-		{ buf = buf $0 }
-		END {
-			# complete? the braces and brackets must balance, outside the strings
-			depth = 0
-			instr = 0
-			esc = 0
-			for (k = 1; k <= length(buf); k++) {
-				c = substr(buf, k, 1)
-				if (instr) {
-					if (esc)
-						esc = 0
-					else if (c == "\\")
-						esc = 1
-					else if (c == "\"")
-						instr = 0
-					continue
-				}
-				if (c == "\"")
-					instr = 1
-				else if (c == "{" || c == "[")
-					depth++
-				else if (c == "}" || c == "]")
-					depth--
-			}
-			if (instr || depth != 0) exit 2
-			q = "\"text\""
-			start = 0
-			off = 0
-			while ((i = index(substr(buf, off + 1), q)) > 0) {
-				off = off + i
-				start = off
-			}
-			if (!start) exit 1
-			j = start + length(q)
-			while (substr(buf, j, 1) ~ /[[:space:]]/) j++
-			if (substr(buf, j, 1) != ":") exit 1
-			j++
-			while (substr(buf, j, 1) ~ /[[:space:]]/) j++
-			if (substr(buf, j, 1) != "\"") exit 1
-			j++
-			out = ""
-			while (j <= length(buf)) {
-				c = substr(buf, j, 1)
-				if (c == "\\") {
-					d = substr(buf, j + 1, 1)
-					if (d == "n" || d == "t" || d == "r")
-						c = " "
-					else if (d == "u") {
-						j += 5 # \uXXXX: nlohmann writes UTF-8, not escapes
-						continue
-					} else
-						c = d
-					j += 2
-					out = out c
-				} else if (c == "\"")
-					break
-				else {
-					out = out c
-					j++
-				}
-			}
-			sub(/^[[:space:]]+/, "", out)
-			sub(/[[:space:]]+$/, "", out)
-			printf "%s", out
-		}
-	' "$1"
+# merge_tracks [-last]: the transcript of the pieces done so far; with -last only the line
+# of the sentence transcribed last. The screen and the transcript come from the same
+# program, so time, name and text are the same in both.
+merge_tracks() {
+	"$repo/bin/merge" "$@" -me "$pieces/me" -others "$pieces/others" \
+		-me-name "$me_name" -others-name "$others_name"
 }
 
 # The monitor: a subshell that redraws the two lines while whisper-cli works, for both
@@ -244,30 +179,21 @@ on_interrupt() {
 }
 trap on_interrupt INT
 monitor_loop() {
-	local t f text found n prev sentence prev_sentence
+	local f line n read_n prev sentence prev_sentence
+	read_n=0
 	prev=-1
 	sentence=""
 	prev_sentence=""
 	while :; do
 		n=0
-		found=""
-		for t in me others; do
-			for f in "$pieces/$t"/*.wav.json; do
-				[ -e "$f" ] || continue
-				n=$((n + 1))
-				# A half-written JSON or one without speech simply gives no text; the
-				# piece still counts, and a half-written file is read again later.
-				if text=$(json_last_text "$f"); then
-					# The pieces are read in the order they were transcribed, so the
-					# last text is the last sentence.
-					if [ -n "$text" ]; then
-						found="$text"
-					fi
-				fi
-			done
+		for f in "$pieces"/{me,others}/*.wav.json; do
+			[ ! -e "$f" ] || n=$((n + 1))
 		done
-		if [ -n "$found" ]; then
-			sentence="$found"
+		# merge fails on a half-written JSON: the piece counts, and it is read again later.
+		if [ "$n" -ne "$read_n" ] && line=$(merge_tracks -last 2>/dev/null); then
+			read_n=$n
+			# A tab or another control character would take more than one column.
+			sentence="${line//[[:cntrl:]]/ }"
 		fi
 		if [ -e "$pieces/stop" ]; then
 			exit 0
@@ -346,8 +272,7 @@ if [ -n "$monitor_pid" ]; then
 	monitor_pid=""
 fi
 
-"$repo/bin/merge" -me "$pieces/me" -others "$pieces/others" \
-	-me-name "$me_name" -others-name "$others_name" >"$dir/transcript-$model.md"
+merge_tracks >"$dir/transcript-$model.md"
 if [ "$tty_mode" -eq 1 ] && [ "$total_pieces" -gt 0 ]; then
 	printf '\n'
 fi

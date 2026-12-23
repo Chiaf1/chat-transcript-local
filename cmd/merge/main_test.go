@@ -98,3 +98,26 @@ func TestPieceWithBadNameIsAnError(t *testing.T) {
 		t.Error("expected an error on a piece without a start time in its name")
 	}
 }
+
+func TestLast(t *testing.T) {
+	me := []Segment{{StartMs: 1000, Text: "a"}, {StartMs: 9000, Text: "b"}}
+	others := []Segment{{StartMs: 2000, Text: "c"}, {StartMs: 5000, Text: "d"}}
+	for _, c := range []struct {
+		name string
+		a, b []Segment
+		want string
+	}{
+		{"others, even if it starts before the last of me", me, others, "d"},
+		{"me while others has no text", me, nil, "b"},
+		{"only others", nil, others, "d"},
+		{"no text yet", nil, nil, ""},
+	} {
+		got := ""
+		for _, s := range last(c.a, c.b) {
+			got += s.Text
+		}
+		if got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
