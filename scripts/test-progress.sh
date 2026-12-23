@@ -2,8 +2,9 @@
 # Tests what transcribe.sh shows while it works (see COMPITO-percentuale.md), with a fake
 # whisper-cli and a fake VAD: no models, no GPU, no real audio (ffmpeg makes the tracks).
 # The terminal is a real one: tmux, on a private socket, with a fixed size. After each
-# piece the fake whisper-cli waits until the screen is right, so the lines must appear
-# while it is still running. Run by `make check-progress`; needs tmux, jq and ffmpeg.
+# piece but the last the fake whisper-cli waits until the screen is right, so the lines must
+# appear while it is still running. After the last piece it does not wait: 100% is right only
+# once whisper-cli has ended well (COMPITO-correzioni.md). Run by `make check-progress`; needs tmux, jq and ffmpeg.
 set -euo pipefail
 export LC_ALL=C.UTF-8 # characters, not bytes, when a sentence is measured
 unset TMUX COLUMNS LINES
@@ -17,6 +18,7 @@ done
 tmp=$(mktemp -d)
 cleanup() {
 	local s
+	pkill -f "$tmp/rec-" || true # what a wrong transcribe.sh left running
 	for s in "$tmp"/sock-*; do
 		[ ! -S "$s" ] || tmux -S "$s" kill-server 2>/dev/null || true
 	done
@@ -68,12 +70,13 @@ cat >"$tmp/expected.md" <<'END'
 END
 
 # screen_ok DONE TOTAL WIDTH SENTENCE [end]: is the screen right after DONE pieces?
-# Looks at the visible rows and at everything that scrolled away.
+# Looks at the visible rows and at everything that scrolled away, or at the file $SCREEN.
+# A line longer than the terminal must be cut, with or without an ellipsis at its end.
 cat >"$tmp/screen.sh" <<'END'
 screen_ok() {
 	local want="$(($1 * 100 / $2))% ($1/$2 pieces)" width="$3" sentence="$4" end="${5:-}"
 	local rows i at=-1 row next start
-	mapfile -t rows < <(tmux -S "$SOCK" capture-pane -p -S - -t 0)
+	mapfile -t rows < <(if [ -n "${SCREEN:-}" ]; then cat "$SCREEN"; else tmux -S "$SOCK" capture-pane -p -S - -t 0; fi)
 	for i in "${!rows[@]}"; do
 		row="${rows[$i]%"${rows[$i]##*[![:space:]]}"}"
 		rows[i]="$row"
@@ -82,7 +85,13 @@ screen_ok() {
 		at=$i
 	done
 	[ "$at" -ge 0 ] || { echo "no progress line on the screen, expected \"$want\""; return 1; }
-	[ "${rows[$at]}" = "$want" ] || { echo "progress line is \"${rows[$at]}\", expected \"$want\""; return 1; }
+	start="${rows[$at]}"
+	if [ "${#want}" -gt "$width" ]; then
+		start="${start%…}"
+		start="${start%...}"
+		[ "${#rows[$at]}" -lt $((width - 5)) ] || want="${want:0:${#start}}"
+	fi
+	[ "$start" = "$want" ] || { echo "progress line is \"${rows[$at]}\", expected \"$want\" in $width columns"; return 1; }
 	next="${rows[$((at + 1))]:-}"
 	if [ "${#sentence}" -lt "$width" ]; then
 		[ "$next" = "$sentence" ] || { echo "second line is \"$next\", expected \"$sentence\""; return 1; }
@@ -131,7 +140,9 @@ done <"$FAKE/plan/$t.txt"
 END
 
 # Fake whisper-cli: for each -f file prints the sentences, writes the JSON (same shape as
-# the real one), then, in a terminal test, waits up to 3 s for the screen to be right.
+# the real one), then, in a terminal test, waits up to 2 s for the screen to be right.
+# FAKE_FAIL_AT=n: fails instead of doing piece n. FAKE_FAIL_AFTER=n: fails 1.5 s after piece n.
+# FAKE_HOLD_AT=n: stays 20 s on piece n, and $RUN/held says that it is there.
 cat >"$tmp/bin/whisper-cli" <<'END'
 #!/usr/bin/env bash
 set -eu
@@ -159,6 +170,10 @@ for f in "${files[@]}"; do
 		echo "fake-stderr: device lost" >&2
 		exit 3
 	fi
+	if [ "$((done_n + 1))" = "${FAKE_HOLD_AT:-}" ]; then
+		: >"$RUN/held"
+		read -rt 20 <> <(:) || true # a pause without a child process: the real one has none
+	fi
 	ms=0
 	segments='[]'
 	[ ! -s "$FAKE/plan/$piece" ] || echo
@@ -175,16 +190,24 @@ for f in "${files[@]}"; do
 	done_n=$((done_n + 1))
 	echo "$done_n" >"$RUN/done"
 	printf '%s\n' "$last" >"$RUN/last"
-	[ -n "${SOCK:-}" ] || continue
+	if [ "$done_n" = "${FAKE_FAIL_AFTER:-}" ]; then
+		sleep 1.5
+		echo "fake-stderr: about to stop" >&2
+		echo "fake-stderr: device lost" >&2
+		exit 3
+	fi
+	if [ -z "${SOCK:-}" ] || [ "$done_n" -ge "$total" ]; then continue; fi
 	# Once a piece has failed, the next ones wait less: the test is red anyway.
-	tries=30
-	[ ! -e "$RUN/late" ] || tries=2
-	why=""
-	for ((i = 0; i < tries; i++)); do
-		why=$(screen_ok "$done_n" "$total" "$WIDTH" "$last") && break
+	limit=2000000
+	[ ! -e "$RUN/late" ] || limit=200000
+	limit=$((${EPOCHREALTIME/[.,]/} + limit))
+	until why=$(screen_ok "$done_n" "$total" "$WIDTH" "$last"); do
+		if [ "${EPOCHREALTIME/[.,]/}" -gt "$limit" ]; then
+			echo "after piece $done_n/$total: $why" >>"$RUN/late"
+			break
+		fi
 		sleep 0.1
 	done
-	[ "$i" -lt "$tries" ] || echo "after piece $done_n/$total: $why" >>"$RUN/late"
 done
 END
 chmod +x "$tmp/bin/"*
@@ -216,34 +239,100 @@ pipe_run() {
 	env RUN="$run" "$@" "$script" "$rec" >"$run/out" 2>"$run/err" </dev/null || status=$?
 }
 
-# tty_run WIDTH [VAR=value...]: transcribe.sh in a terminal of that width and 24 rows, with
-# the cursor already at the bottom. Leaves the raw bytes in $run/raw, the screen in $run/screen.
-tty_run() {
-	local width="$1" i
+# tty_start WIDTH [VAR=value...]: runs $run/runner.sh in a terminal of that width and 24 rows.
+# Everything written to the terminal goes to $run/raw.
+tty_start() {
+	local width="$1"
 	shift
 	: >"$run/calls"
 	echo 0 >"$run/done"
-	cat >"$run/runner.sh" <<'END'
-for _ in $(seq 40); do echo; done
-status=0
-"$SCRIPT" "$REC" || status=$?
-echo "$status" >"$RUN/status"
-exec sleep 600
-END
 	printf 'set -g status off\nset -g default-terminal screen-256color\nset -g history-limit 5000\n' >"$run/tmux.conf"
 	env RUN="$run" REC="$rec" SCRIPT="$script" SOCK="$sock" WIDTH="$width" "$@" \
 		tmux -u -S "$sock" -f "$run/tmux.conf" new-session -d -x "$width" -y 24 \
 		"sleep 0.5; exec bash '$run/runner.sh'"
 	tmux -S "$sock" pipe-pane -t 0 -o "cat >'$run/raw'"
+}
+
+# wait_file SECONDS FILE: waits until FILE has something in it.
+wait_file() {
+	local i
+	for ((i = 0; i < $1 * 10; i++)); do
+		[ ! -s "$2" ] || return 0
+		sleep 0.1
+	done
+	return 1
+}
+
+# still_running: what the script left, by its arguments (they name the recording) or by its
+# terminal session, where only the runner (the pane's own process) may be.
+still_running() {
+	local pane
+	pane=$(tmux -S "$sock" display-message -p -t 0 '#{pane_pid}')
+	{ pgrep -af "$rec" || true; pgrep -as "$pane" | grep -v "^$pane " || true; } | sort -u
+}
+
+# tty_run WIDTH [VAR=value...]: transcribe.sh in a terminal, with the cursor already at the
+# bottom (START=top: at the top). Leaves the screen in $run/screen.
+tty_run() {
+	cat >"$run/runner.sh" <<'END'
+[ "${START:-}" = top ] || for _ in $(seq 40); do echo; done
+status=0
+"$SCRIPT" "$REC" || status=$?
+echo "$status" >"$RUN/status"
+exec sleep 600
+END
+	tty_start "$@"
 	status=timeout
-	for ((i = 0; i < 600; i++)); do
-		[ ! -s "$run/status" ] || { status=$(cat "$run/status"); break; }
+	! wait_file 60 "$run/status" || status=$(cat "$run/status")
+	sleep 0.5
+	left=$(still_running)
+	tmux -S "$sock" capture-pane -p -S - -t 0 >"$run/screen"
+	tmux -S "$sock" kill-server
+}
+
+# interrupt_run PIECE [again]: Ctrl+C in the terminal while whisper-cli is on that piece. The
+# runner gives the script its own process group, as an interactive shell does, so only the
+# script gets the Ctrl+C. With "again" the same recording is started again at once, on a clean
+# screen, with 5 pieces instead of 8; that run has its own folder, $run/again.
+interrupt_run() {
+	local i
+	cat >"$run/runner.sh" <<'END'
+set -m
+trap : INT
+"$SCRIPT" "$REC"
+status=$? # on its own line: after a Ctrl+C bash drops the rest of the line it was on
+echo "$status" >"$RUN/status"
+if [ -n "${AGAIN:-}" ]; then
+	printf '\033[H\033[2J\033[3J'
+	status=0
+	RUN="$RUN/again" FAKE_HOLD_AT="" FAKE_SILENT=others "$SCRIPT" "$REC" || status=$?
+	echo "$status" >"$RUN/again/status"
+fi
+exec sleep 600
+END
+	mkdir -p "$run/again"
+	echo 0 >"$run/again/done"
+	tty_start 60 FAKE_HOLD_AT="$1" AGAIN="${2:-}"
+	for ((i = 0; i < 300; i++)); do
+		[ ! -e "$run/held" ] || break
 		sleep 0.1
 	done
 	sleep 0.5
-	left=$(pgrep -af "$rec" || true)
+	tmux -S "$sock" send-keys -t 0 C-c
+	status=timeout
+	! wait_file 5 "$run/status" || status=$(cat "$run/status")
+	if [ -n "${2:-}" ]; then
+		run="$run/again"
+		status=timeout
+		! wait_file 40 "$run/status" || status=$(cat "$run/status")
+		sleep 1
+	fi
+	for ((i = 0; i < 30; i++)); do
+		left=$(still_running)
+		[ -n "$left" ] || break
+		sleep 0.1
+	done
 	tmux -S "$sock" capture-pane -p -S - -t 0 >"$run/screen"
-	final=$(SOCK="$sock" screen_ok 8 8 "$width" "$(tail -1 "$tmp/plan/others-0000015000")" end) || true
 	tmux -S "$sock" kill-server
 }
 # shellcheck source=/dev/null
@@ -260,13 +349,20 @@ no_late() {
 	[ ! -e "$run/late" ] || { cat "$run/late"; return 1; }
 	[ "$(cat "$run/done")" -eq "$1" ] || { echo "stopped after $(cat "$run/done") pieces of $1"; return 1; }
 }
-final_ok() { [ -z "$final" ] || { echo "$final"; return 1; }; }
+# final_ok TOTAL WIDTH PIECE: at the end the screen shows 100% and the last sentence, of PIECE.
+final_ok() { SCREEN="$run/screen" screen_ok "$1" "$1" "$2" "$(tail -1 "$tmp/plan/$3")" end; }
 nothing_left() { [ -z "$left" ] || { echo "still running: $left"; return 1; }; }
 row_on_screen() { grep -qxF -- "$1" <(sed 's/ *$//' "$run/screen") || { echo "no row \"$1\" on the screen"; return 1; }; }
 no_control_codes() { ! LC_ALL=C grep -l -e $'\x1b' -e $'\r' "$run/out" "$run/err"; }
 
 # The Done line may be wrapped by the terminal: rows are joined before looking for it.
 done_on_screen() { tr -d '\n' <"$run/screen" | grep -qF "Done: $rec/transcript-large-v3-turbo.md" || { echo "no Done line"; return 1; }; }
+done_under_lines() {
+	local row
+	row=$(grep -A2 -E '^[0-9]+% \(' "$run/screen" | sed -n 3p)
+	[[ "$row" == "Done: "* ]] || { echo "under the two lines there is \"$row\", not Done"; return 1; }
+}
+interrupted() { [ -e "$run/held" ] || { echo "whisper-cli never got to the piece to interrupt"; return 1; }; }
 no_success_shown() {
 	! grep -hE 'Done|100%' "$@" || return 1
 	[ ! -e "$rec/transcript-large-v3-turbo.md" ] || { echo "a transcript was written"; return 1; }
@@ -283,7 +379,7 @@ progress_history() {
 		fi
 		prev=$n
 		seen=1
-	done < <(grep -aoE '[0-9]+% \([0-9]+/[0-9]+ pieces\)' "$run/raw" | tr -c '0-9\n' ' ')
+	done < <(grep -aoE '[0-9]+% \([0-9]+/[0-9]+' "$run/raw" | tr -c '0-9\n' ' ')
 	[ "$seen" -eq 1 ] || { echo "no progress line was ever written"; return 1; }
 	[ "$prev" -eq 8 ] || { echo "stopped at $prev/8 pieces"; return 1; }
 }
@@ -327,6 +423,25 @@ calls_unchanged() {
 	diff "$run/calls-expected" "$run/calls"
 }
 
+# Only -m, -l, -n and -i exist: any other letter must stop at once with the usage, exit 2.
+no_new_options() {
+	local o rc
+	for o in a b c d e f g h j k o p q r s t u v w x y z -progress; do
+		rc=0
+		"$script" "-$o" "$rec" >/dev/null 2>&1 </dev/null || rc=$?
+		[ "$rc" -eq 2 ] || { echo "-$o: exit $rc instead of 2"; return 1; }
+	done
+}
+
+doc_log() { grep -qF 'transcribe-<model>.log' "$repo/README.md" "$repo/PROCEDURE.md" || { echo "neither README.md nor PROCEDURE.md names transcribe-<model>.log"; return 1; }; }
+doc_lines() { grep -qE '[0-9]+% \([0-9]+/[0-9]+ pieces\)' "$repo/README.md" "$repo/PROCEDURE.md" || { echo "neither README.md nor PROCEDURE.md shows the progress line, like 37% (3/8 pieces)"; return 1; }; }
+doc_measure() {
+	local text
+	text=$(tr -s '\n ' ' ' <"$repo/PROCEDURE.md")
+	[[ "$text" == *'measure-<model>.log'* ]] || { echo "PROCEDURE.md no longer says what is in measure-<model>.log"; return 1; }
+	! grep -oiE '(full|whole|complete|entire) log (stays|is|remains|goes|ends up) (in|to) .?measure-<model>\.log' <<<"$text" || return 1
+}
+
 # --- the tests: each function is one scenario, and they all run at the same time ---
 
 test_pipe() {
@@ -346,16 +461,17 @@ test_pipe() {
 }
 
 test_tty() {
-	echo "== stdout is a terminal, $1 columns"
+	echo "== stdout is a terminal, $1 columns, cursor at the ${2:-bottom}"
 	new_recording "tty$1"
-	tty_run "$1"
+	tty_run "$1" START="${2:-bottom}"
 	check "exit 0" status_is 0
 	check "transcript identical, byte for byte" same_transcript
 	check "whisper-cli called once per track, same arguments" calls_unchanged
-	check "after each piece: the two lines, in place, within 3 s" no_late 8
+	check "after each piece: the two lines, in place, within 2 s" no_late 8
 	check "progress never goes back and ends at 100%" progress_history
-	check "at the end: 100%, the last sentence, no old sentences" final_ok
+	check "at the end: 100%, the last sentence, no old sentences" final_ok 8 "$1" others-0000015000
 	check "Done line shown" done_on_screen
+	check "Done right under the two lines" done_under_lines
 	check "log complete" log_complete
 	check "nothing left running" nothing_left
 }
@@ -378,6 +494,49 @@ test_fail_tty() {
 	check "the line before it too" row_on_screen "fake-stderr: about to stop"
 	check "no Done, no 100%, no transcript" no_success_shown "$run/raw"
 	check "nothing left running" nothing_left
+}
+
+test_fail_last() {
+	echo "== whisper-cli fails after the last piece, terminal"
+	new_recording faillast
+	tty_run 60 FAKE_FAIL_AFTER=8
+	check "exit code other than 0" status_not_0
+	check "last line of the log shown, on its own row" row_on_screen "fake-stderr: device lost"
+	check "no Done, no 100% at any moment, no transcript" no_success_shown "$run/raw"
+	check "nothing left running" nothing_left
+}
+
+test_interrupt() {
+	echo "== Ctrl+C at piece $1 of 8 ($2)"
+	new_recording "interrupt$1"
+	interrupt_run "$1"
+	check "Ctrl+C sent while whisper-cli works" interrupted
+	check "exit code other than 0, within 5 s" status_not_0
+	check "nothing left running after 3 s" nothing_left
+	check "no Done, no 100%, no transcript" no_success_shown "$run/raw"
+}
+
+test_again() {
+	echo "== started again right after Ctrl+C: 5 pieces, the first run had 8"
+	new_recording again
+	interrupt_run 3 again
+	check "exit 0" status_is 0
+	check "after each piece: one progress line, with the new total" no_late 5
+	check "at the end: 100% of 5 pieces, once" final_ok 5 60 me-0000012000
+	check "nothing left running" nothing_left
+}
+
+test_options() {
+	echo "== options"
+	new_recording options
+	check "no new options" no_new_options
+}
+
+test_docs() {
+	echo "== documentation"
+	check "README.md or PROCEDURE.md shows the progress line" doc_lines
+	check "README.md or PROCEDURE.md names transcribe-<model>.log" doc_log
+	check "PROCEDURE.md: the full log is not in measure-<model>.log" doc_measure
 }
 
 test_vad_fail() {
@@ -403,8 +562,14 @@ test_silent() {
 	tty_run 60 FAKE_SILENT="$1"
 	check "terminal: exit 0" status_is 0
 	case "$1" in
-	me) check "terminal: the two lines after each piece" no_late 3 ;;
-	others) check "terminal: the two lines after each piece" no_late 5 ;;
+	me)
+		check "terminal: the two lines after each piece" no_late 3
+		check "terminal: 100% and the last sentence at the end" final_ok 3 60 others-0000015000
+		;;
+	others)
+		check "terminal: the two lines after each piece" no_late 5
+		check "terminal: 100% and the last sentence at the end" final_ok 5 60 me-0000012000
+		;;
 	esac
 	check "terminal: Done line shown" done_on_screen
 }
@@ -421,8 +586,16 @@ scenario() {
 scenario pipe test_pipe
 scenario tty60 test_tty 60
 scenario tty37 test_tty 37
+scenario tty14 test_tty 14
+scenario tty80 test_tty 80 top
 scenario failpipe test_fail_pipe
 scenario failtty test_fail_tty
+scenario faillast test_fail_last
+scenario interrupt3 test_interrupt 3 "first track"
+scenario interrupt7 test_interrupt 7 "second track"
+scenario again test_again
+scenario options test_options
+scenario docs test_docs
 scenario vadfail test_vad_fail
 scenario silent-me test_silent me
 scenario silent-others test_silent others
