@@ -80,6 +80,8 @@ scripts/transcribe.sh -n Others ~/recordings/YYYY-MM-DD-HHMM-weekly-call
 
 The result is `transcript-large-v3-turbo.md` in the recording's folder, one line per segment: `[hh:mm:ss] Name: text`. `-n` sets the label of the other side, and `-i` sets yours (default `Me`). `record.sh` refuses to write inside a git repo, so recordings cannot end up committed by mistake.
 
+While it works, the terminal shows two lines, redrawn in place: the progress of the two tracks together, like `37% (3/8 pieces)`, and the last sentence transcribed, cut to the terminal width so that it never wraps. Progress ends at 100% only when both tracks are done; if whisper-cli fails there is no 100%, no `Done` and no transcript, and the last lines of the log say why. When the output is not a terminal (a pipe, `scripts/measure.sh`), only the start messages and `Done` appear. The whole output of whisper-cli, both tracks included, goes to `transcribe-<model>.log` in the recording's folder, and every run starts that file again.
+
 Before quoting a sentence, listen to it again:
 
 ```bash

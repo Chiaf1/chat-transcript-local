@@ -106,6 +106,7 @@ scripts/transcribe.sh -n Others ~/recordings/YYYY-MM-DD-HHMM-meeting
 - **What it does:** for each track, the VAD finds the speech pieces (minimum pause 1 s), ffmpeg cuts them and whisper-cli transcribes them one at a time. Then `merge` puts the pieces of the two tracks in time order.
 - **Why one piece at a time:** with VAD over the whole track, whisper.cpp glues the pieces together, and a segment can start in the preceding silence, during the other person's turn. This made the order of the lines wrong.
 - **Result:** `transcript-large-v3-turbo.md`, with lines `[hh:mm:ss] Name: text`.
+- **While it works:** in a terminal, two lines redrawn in place: the progress of both tracks together, like `37% (3/8 pieces)`, and the last sentence, cut to the terminal width. The whole output of whisper-cli, both tracks, goes to `transcribe-<model>.log` in the recording's folder, and every run starts that file again. When the output is not a terminal, only the start messages and `Done` appear.
 - **No network:** none is needed. The current version was run inside `unshare -rn` (only a loopback interface; `curl` cannot connect) with the same SHA256 as with the network. An earlier version was also tested with `nmcli networking off`.
 - **Check:** before quoting a sentence, listen to it again:
   `ffplay -nodisp -autoexit -ss <seconds> -t 10 <folder>/others.wav` (or `me.wav`).
@@ -116,7 +117,7 @@ scripts/transcribe.sh -n Others ~/recordings/YYYY-MM-DD-HHMM-meeting
 scripts/measure.sh ~/recordings/YYYY-MM-DD-HHMM-meeting large-v3-turbo
 ```
 
-It prints the audio duration, the transcription time, their ratio and the peak VRAM above the baseline. The VRAM comes from `nvidia-smi`, so this works only on NVIDIA GPUs. The full log stays in `measure-<model>.log`.
+It prints the audio duration, the transcription time, their ratio and the peak VRAM above the baseline. The VRAM comes from `nvidia-smi`, so this works only on NVIDIA GPUs. `measure-<model>.log` holds only what `transcribe.sh` prints when its output is not a terminal: the start messages and `Done`. The whole output of whisper-cli is in `transcribe-<model>.log`, in the recording's folder.
 
 ## Numbers from the test (2026-12-13, fake call of 275.8 s)
 
