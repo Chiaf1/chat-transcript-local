@@ -7,6 +7,10 @@ set -euo pipefail
 src="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/config.sh
 . "$src/scripts/config.sh"
+# In a hook git sets GIT_INDEX_FILE (and others) for the repo being committed: they must not
+# reach the throwaway repos, or `git commit -a` fails with "invalid object".
+# shellcheck disable=SC2046 # one variable name per word, on purpose
+unset $(git rev-parse --local-env-vars)
 tmp=$(mktemp -d)
 trap 'safe_rm "$tmp"' EXIT
 failures=0
