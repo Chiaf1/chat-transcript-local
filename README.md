@@ -13,7 +13,7 @@ Example output (two lines of the Italian test call, translated here):
 
 - **Works with any call app** (Discord, Meet, Teams, …). It records two things on your PC: your physical microphone and the PC's audio output. It never talks to the call app.
 - **Two separate tracks instead of diarization.** Your voice goes to `me.wav`, everyone else's to `others.wav`. Who is speaking comes from the track, so no speaker-recognition model is needed and it cannot guess wrong between you and the other side.
-- **Offline transcription** with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (Vulkan GPU acceleration) and the Silero VAD. Once the models are downloaded, it needs no network: the current version was run inside `unshare -rn` (a network namespace with only a loopback interface, where `curl` cannot connect), and the transcript had the same SHA256 as with the network.
+- **Offline transcription** with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (Vulkan GPU acceleration) and the Silero VAD. Once the models are downloaded, it needs no network: on 2026-12-13 it was run inside `unshare -rn` (a network namespace with only a loopback interface, where `curl` cannot connect), and the transcript had the same SHA256 as with the network. What the terminal shows was added later and does not use the network.
 - **No telemetry, no accounts**, and every tool used is open source.
 
 ## Consent
@@ -80,7 +80,18 @@ scripts/transcribe.sh -n Others ~/recordings/YYYY-MM-DD-HHMM-weekly-call
 
 The result is `transcript-large-v3-turbo.md` in the recording's folder, one line per segment: `[hh:mm:ss] Name: text`. `-n` sets the label of the other side, and `-i` sets yours (default `Me`). `record.sh` refuses to write inside a git repo, so recordings cannot end up committed by mistake.
 
-While it works, the terminal shows two lines, redrawn in place: the progress of the two tracks together, like `37% (3/8 pieces)`, and the last sentence transcribed, cut to the terminal width so that it never wraps. Progress ends at 100% only when both tracks are done; if whisper-cli fails there is no 100%, no `Done` and no transcript, and the last lines of the log say why. When the output is not a terminal (a pipe, `scripts/measure.sh`), only the start messages and `Done` appear. The whole output of whisper-cli, both tracks included, goes to `transcribe-<model>.log` in the recording's folder, and every run starts that file again.
+While it works, the terminal shows two lines, redrawn in place:
+
+```text
+37% (3/8 pieces)
+[01:33:22] Others: Say one time in five, but when it happens it can t…
+```
+
+The first is the progress of the two tracks together. The second is the last sentence transcribed, as the transcript will have it: when it was said in the call, who said it, and the text, cut to the terminal width. Your track is transcribed first and then the others', so halfway through the time starts again from the beginning of the call.
+
+Progress reaches 100% only when both tracks are done. If whisper-cli fails or skips a piece there is no 100% and no `Done`, no transcript is written, and the last lines of the log say why. A transcript from an earlier run stays as it was: without `Done`, it is the old one. Ctrl+C, `kill` or closing the terminal stop everything.
+
+When the output is not a terminal (a pipe, `scripts/measure.sh`), only the start messages and `Done` appear. The whole output of whisper-cli, both tracks included, goes to `transcribe-<model>.log` in the recording's folder, and every run starts that file again.
 
 Before quoting a sentence, listen to it again:
 
