@@ -46,30 +46,280 @@ done
 # the pieces together and a segment can run over the other person's turn, with a wrong
 # start time. One whisper-cli per track, so the model is loaded once.
 pieces="$dir/pieces-$model"
+log="$dir/transcribe-$model.log"
 [ ! -e "$pieces" ] || safe_rm "$pieces"
-for t in me others; do
+# Every run starts the log again: it holds the whole output of whisper-cli, both tracks.
+: >"$log"
+
+# The pieces of both tracks are found before the transcription starts, so the progress
+# line can show the total from the first piece on.
+cut_files=()
+cut_pieces=0
+cut_track() {
+	local t="$1" from to ms
 	mkdir -p "$pieces/$t"
 	"$vad_bin" -vm "$models/ggml-silero-v6.2.0.bin" -vsd 1000 -np -f "$dir/$t.wav" 2>/dev/null |
 		sed -n 's/.*start = \([0-9.]*\), end = \([0-9.]*\).*/\1 \2/p' >"$pieces/$t/list.txt"
-	files=()
+	cut_files=()
+	cut_pieces=0
 	while read -r from to; do
 		# VAD gives hundredths of a second; the piece's name is its start in milliseconds.
 		ms=$(awk -v x="$from" 'BEGIN { printf "%010d", x * 10 }')
 		ffmpeg -nostdin -loglevel error -y -ss "$(awk -v x="$from" 'BEGIN { print x / 100 }')" \
 			-to "$(awk -v x="$to" 'BEGIN { print x / 100 }')" -i "$dir/$t.wav" \
 			-ar 16000 -ac 1 -c:a pcm_s16le "$pieces/$t/$ms.wav"
-		files+=(-f "$pieces/$t/$ms.wav")
+		cut_files+=(-f "$pieces/$t/$ms.wav")
+		cut_pieces=$((cut_pieces + 1))
 	done <"$pieces/$t/list.txt"
-	echo "Transcribing $t.wav with $model, language $language: $((${#files[@]} / 2)) pieces…"
-	if [ "${#files[@]}" -gt 0 ]; then
-		"$cli" -m "$models/ggml-$model.bin" -l "$language" \
-			--vad -vm "$models/ggml-silero-v6.2.0.bin" -oj -np "${files[@]}"
+}
+cut_track me
+me_args=("${cut_files[@]}")
+me_pieces=$cut_pieces
+cut_track others
+others_args=("${cut_files[@]}")
+others_pieces=$cut_pieces
+total_pieces=$((me_pieces + others_pieces))
+
+# --- what the terminal shows while whisper-cli works ---
+#
+# With stdout a terminal: two lines, redrawn in place. The top line is the progress, the
+# finished pieces of both tracks together; the bottom line is the last transcribed
+# sentence, cut to the terminal width so that it never wraps. Nothing else that
+# whisper-cli prints reaches the terminal: its whole output, stderr included, goes to the
+# log. The count comes from the <piece>.wav.json files that whisper-cli writes as soon
+# as a piece is finished, so the lines are up to date within 2 s of a piece.
+#
+# With stdout not a terminal (pipe, file, measure.sh): no control codes and no sentences,
+# only the start messages and Done at the end.
+
+tty_mode=0
+[ -t 1 ] && tty_mode=1
+
+# The bottom line is cut character by character, so that a cut never breaks an accented
+# letter: bash counts characters only in a UTF-8 locale.
+if [ "$(locale charmap 2>/dev/null)" != "UTF-8" ]; then
+	if [ "$(LC_ALL=C.UTF-8 locale charmap 2>/dev/null)" = "UTF-8" ]; then
+		LC_ALL=C.UTF-8
+		export LC_ALL
+	fi
+fi
+
+term_cols=80
+if [ "$tty_mode" -eq 1 ]; then
+	term_cols=$(stty size </dev/tty 2>/dev/null | awk '{print $2}')
+	[ -n "$term_cols" ] || term_cols="${COLUMNS:-80}"
+fi
+
+# cut_to WIDTH SENTENCE: the sentence in at most WIDTH characters, ending in … when it
+# was cut. It is text, not a format: % and \ are printed as they are.
+cut_to() {
+	local width="$1" s="$2"
+	if [ "${#s}" -le "$width" ]; then
+		printf '%s' "$s"
+	elif [ "$width" -ge 2 ]; then
+		printf '%s…' "${s:0:width - 1}"
+	fi
+}
+
+# draw N SENTENCE: the two lines, redrawn in place. The first call prints them; the next
+# ones move the cursor back up and clear the two rows, so the screen never grows and the
+# lines do not scroll away. After a draw the cursor stays at the end of the second line.
+drawn=0
+draw() {
+	local n="$1" sentence="$2" line1 line2
+	line1="$((n * 100 / total_pieces))% ($n/$total_pieces pieces)"
+	line2=$(cut_to "$term_cols" "$sentence")
+	if [ "$drawn" -eq 0 ]; then
+		drawn=1
+		# A newline, not cursor-down: at the bottom of the screen it scrolls, and the
+		# second line gets a row of its own.
+		printf '\r\033[K%s\n' "$line1"
+	else
+		printf '\033[A\r\033[K%s\033[B' "$line1"
+	fi
+	printf '\r\033[K%s' "$line2"
+}
+
+# json_last_text FILE: the last "text" of a whisper-cli JSON, unescaped, on stdout.
+# Exits 0 when it printed a text, 1 when the JSON has no text (a piece without speech),
+# 2 when the file is not a complete JSON yet: whisper-cli writes it while the piece is
+# still being processed, and a half-written file must not be read.
+json_last_text() {
+	awk '
+		{ buf = buf $0 }
+		END {
+			# complete? the braces and brackets must balance, outside the strings
+			depth = 0
+			instr = 0
+			esc = 0
+			for (k = 1; k <= length(buf); k++) {
+				c = substr(buf, k, 1)
+				if (instr) {
+					if (esc)
+						esc = 0
+					else if (c == "\\")
+						esc = 1
+					else if (c == "\"")
+						instr = 0
+					continue
+				}
+				if (c == "\"")
+					instr = 1
+				else if (c == "{" || c == "[")
+					depth++
+				else if (c == "}" || c == "]")
+					depth--
+			}
+			if (instr || depth != 0) exit 2
+			q = "\"text\""
+			start = 0
+			off = 0
+			while ((i = index(substr(buf, off + 1), q)) > 0) {
+				off = off + i
+				start = off
+			}
+			if (!start) exit 1
+			j = start + length(q)
+			while (substr(buf, j, 1) ~ /[[:space:]]/) j++
+			if (substr(buf, j, 1) != ":") exit 1
+			j++
+			while (substr(buf, j, 1) ~ /[[:space:]]/) j++
+			if (substr(buf, j, 1) != "\"") exit 1
+			j++
+			out = ""
+			while (j <= length(buf)) {
+				c = substr(buf, j, 1)
+				if (c == "\\") {
+					d = substr(buf, j + 1, 1)
+					if (d == "n" || d == "t" || d == "r")
+						c = " "
+					else if (d == "u") {
+						j += 5 # \uXXXX: nlohmann writes UTF-8, not escapes
+						continue
+					} else
+						c = d
+					j += 2
+					out = out c
+				} else if (c == "\"")
+					break
+				else {
+					out = out c
+					j++
+				}
+			}
+			sub(/^[[:space:]]+/, "", out)
+			sub(/[[:space:]]+$/, "", out)
+			printf "%s", out
+		}
+	' "$1"
+}
+
+# The monitor: a subshell that redraws the two lines while whisper-cli works, for both
+# tracks. It stops when all the pieces have their complete JSON, or when the stop file
+# appears (the main script touches it when whisper-cli has failed).
+monitor_pid=""
+monitor_loop() {
+	local t f text rc found incomplete n prev sentence prev_sentence
+	prev=-1
+	sentence=""
+	prev_sentence=""
+	while :; do
+		n=0
+		incomplete=0
+		found=""
+		for t in me others; do
+			for f in "$pieces/$t"/*.wav.json; do
+				[ -e "$f" ] || continue
+				n=$((n + 1))
+				if text=$(json_last_text "$f"); then
+					# A complete JSON with speech: the pieces are read in the order
+					# they were transcribed, so the last text is the last sentence.
+					if [ -n "$text" ]; then
+						found="$text"
+					fi
+				else
+					rc=$?
+					# 2: half-written, it will be read again; 1: no speech, no text.
+					if [ "$rc" -eq 2 ]; then
+						incomplete=1
+					fi
+				fi
+			done
+		done
+		if [ -n "$found" ]; then
+			sentence="$found"
+		fi
+		if [ "$n" -ne "$prev" ] || [ "$sentence" != "$prev_sentence" ]; then
+			draw "$n" "$sentence"
+			prev=$n
+			prev_sentence=$sentence
+		fi
+		if [ -e "$pieces/stop" ] || { [ "$n" -ge "$total_pieces" ] && [ "$incomplete" -eq 0 ]; }; then
+			exit 0
+		fi
+		sleep 0.2
+	done
+}
+
+# whisper-cli runs once per track, with the same arguments as always; its whole output,
+# stdout and stderr, goes to the log, never to the terminal.
+run_whisper() {
+	"$cli" -m "$models/ggml-$model.bin" -l "$language" \
+		--vad -vm "$models/ggml-silero-v6.2.0.bin" -oj -np "$@" >>"$log" 2>&1
+}
+
+if [ "$tty_mode" -eq 1 ] && [ "$total_pieces" -gt 0 ]; then
+	monitor_loop &
+	monitor_pid=$!
+fi
+
+for t in me others; do
+	case "$t" in
+	me) files=("${me_args[@]}") ;;
+	*) files=("${others_args[@]}") ;;
+	esac
+	# A track without speech is not an error: there is simply nothing to transcribe.
+	[ "${#files[@]}" -gt 0 ] || continue
+	if [ "$tty_mode" -eq 0 ]; then
+		echo "Transcribing $t.wav with $model, language $language: $((${#files[@]} / 2)) pieces…"
+	fi
+	status=0
+	if [ "$tty_mode" -eq 1 ]; then
+		run_whisper "${files[@]}" &
+		cli_pid=$!
+		wait "$cli_pid" || status=$?
+	else
+		run_whisper "${files[@]}" || status=$?
+	fi
+	if [ "$status" -ne 0 ]; then
+		# No 100%, no Done, no transcript: the last lines of the log say why.
+		if [ -n "$monitor_pid" ]; then
+			: >"$pieces/stop"
+			wait "$monitor_pid" || true
+		fi
+		if [ "$tty_mode" -eq 1 ]; then
+			printf '\n'
+		fi
+		echo "transcribe.sh: whisper-cli failed with $status; last lines of the log:" >&2
+		tail -5 "$log" >&2
+		exit "$status"
 	fi
 	for w in "$pieces/$t"/*.wav; do
 		[ ! -e "$w" ] || safe_rm "$w"
 	done
 done
 
+# The monitor stops on its own when the last piece is done; the stop file makes sure it
+# never outlives the script.
+if [ -n "$monitor_pid" ]; then
+	: >"$pieces/stop"
+	wait "$monitor_pid" || true
+	monitor_pid=""
+fi
+
 "$repo/bin/merge" -me "$pieces/me" -others "$pieces/others" \
 	-me-name "$me_name" -others-name "$others_name" >"$dir/transcript-$model.md"
+if [ "$tty_mode" -eq 1 ] && [ "$total_pieces" -gt 0 ]; then
+	printf '\n'
+fi
 echo "Done: $dir/transcript-$model.md"
