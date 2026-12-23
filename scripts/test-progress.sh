@@ -145,6 +145,7 @@ END
 # Fake whisper-cli: for each -f file prints the sentences, writes the JSON (same shape as
 # the real one), then, in a terminal test, waits up to 2 s for the screen to be right.
 # FAKE_FAIL_AT=n: fails instead of doing piece n. FAKE_FAIL_AFTER=n: fails 1.5 s after piece n.
+# FAKE_SKIP=piece: writes no JSON for that piece, and still ends with 0.
 # FAKE_HOLD_AT=n: stays 20 s on piece n, and $RUN/held says that it is there.
 cat >"$tmp/bin/whisper-cli" <<'END'
 #!/usr/bin/env bash
@@ -171,6 +172,7 @@ for f in "${files[@]}"; do
 	piece="$track-$(printf '%010d' $((start - ${FAKE_SHIFT:-0} * 10)))"
 	case "$track" in me) name="${NAME_ME:-Me}" ;; *) name="${NAME_OTHERS:-Others}" ;; esac
 	echo "fake-stderr: piece $piece" >&2
+	[ "$piece" != "${FAKE_SKIP:-}" ] || continue
 	if [ "$((done_n + 1))" = "${FAKE_FAIL_AT:-}" ]; then
 		echo "fake-stderr: about to stop" >&2
 		echo "fake-stderr: device lost" >&2
@@ -290,7 +292,7 @@ exec sleep 600
 END
 	tty_start "$@"
 	status=timeout
-	! wait_file 60 "$run/status" || status=$(cat "$run/status")
+	! wait_file 40 "$run/status" || status=$(cat "$run/status")
 	sleep 0.5
 	left=$(still_running)
 	tmux -S "$sock" capture-pane -p -S - -t 0 >"$run/screen"
@@ -542,6 +544,26 @@ test_fail_last() {
 	check "nothing left running" nothing_left
 }
 
+# The error must name the piece; the rows are joined, because the terminal may wrap it.
+names_piece() { cat "$@" | tr -d '\r\n' | grep -qF "$piece" || { echo "no error that names $piece"; return 1; }; }
+test_skip() {
+	local piece
+	echo "== whisper-cli skips a piece and ends with 0"
+	new_recording skip-pipe
+	piece=me/0000003000.wav
+	pipe_run FAKE_SKIP=me-0000003000
+	check "not a terminal: exit code other than 0" status_not_0
+	check "not a terminal: the error names the piece" names_piece "$run/err"
+	check "not a terminal: no Done, no 100%, no transcript" no_success_shown "$run/out" "$run/err"
+	new_recording skip-tty
+	piece=others/0000005000.wav
+	tty_run 60 FAKE_SKIP=others-0000005000
+	check "terminal: exit code other than 0" status_not_0
+	check "terminal: the error names the piece" names_piece "$run/screen"
+	check "terminal: no Done, no 100%, no transcript" no_success_shown "$run/raw"
+	check "terminal: nothing left running" nothing_left
+}
+
 test_interrupt() {
 	echo "== Ctrl+C at piece $1 of 8 ($2)"
 	new_recording "interrupt$1"
@@ -628,6 +650,7 @@ scenario names test_names
 scenario failpipe test_fail_pipe
 scenario failtty test_fail_tty
 scenario faillast test_fail_last
+scenario skip test_skip
 scenario interrupt3 test_interrupt 3 "first track"
 scenario interrupt7 test_interrupt 7 "second track"
 scenario again test_again

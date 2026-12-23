@@ -222,6 +222,18 @@ run_whisper() {
 		--vad -vm "$models/ggml-silero-v6.2.0.bin" -oj -np "$@" >>"$log" 2>&1
 }
 
+# fail CODE MESSAGE: no 100%, no Done, no transcript; the last lines of the log say why.
+fail() {
+	if [ -n "$monitor_pid" ]; then
+		: >"$pieces/stop"
+		wait "$monitor_pid" || true
+	fi
+	[ "$tty_mode" -eq 0 ] || printf '\n'
+	echo "transcribe.sh: $2; last lines of the log:" >&2
+	tail -5 "$log" >&2
+	exit "$1"
+}
+
 if [ "$tty_mode" -eq 1 ] && [ "$total_pieces" -gt 0 ]; then
 	monitor_loop &
 	monitor_pid=$!
@@ -245,19 +257,11 @@ for t in me others; do
 	else
 		( run_whisper "${files[@]}" ) || status=$?
 	fi
-	if [ "$status" -ne 0 ]; then
-		# No 100%, no Done, no transcript: the last lines of the log say why.
-		if [ -n "$monitor_pid" ]; then
-			: >"$pieces/stop"
-			wait "$monitor_pid" || true
-		fi
-		if [ "$tty_mode" -eq 1 ]; then
-			printf '\n'
-		fi
-		echo "transcribe.sh: whisper-cli failed with $status; last lines of the log:" >&2
-		tail -5 "$log" >&2
-		exit "$status"
-	fi
+	[ "$status" -eq 0 ] || fail "$status" "whisper-cli failed with $status"
+	# A piece without its JSON would be a hole in the transcript that nobody sees.
+	for f in "${files[@]}"; do
+		[ "$f" = -f ] || [ -e "$f.json" ] || fail 1 "whisper-cli ended without an error, but wrote nothing for $t/${f##*/}"
+	done
 	for w in "$pieces/$t"/*.wav; do
 		[ ! -e "$w" ] || safe_rm "$w"
 	done
