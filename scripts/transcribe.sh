@@ -51,6 +51,24 @@ log="$dir/transcribe-$model.log"
 # Every run starts the log again: it holds the whole output of whisper-cli, both tracks.
 : >"$log"
 
+# However the script ends (Ctrl+C, kill, a closed terminal, an error), nothing it started
+# keeps running. The long programs run in the background and the script waits for them:
+# bash handles a signal at once during a wait, but only at the end of a foreground program.
+# Background programs ignore Ctrl+C, so they are stopped here.
+stop_children() {
+	local p
+	trap - EXIT
+	trap '' INT TERM HUP
+	for p in $(jobs -pr); do
+		kill "$p" 2>/dev/null || true
+	done
+	wait
+}
+trap stop_children EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 # The pieces of both tracks are found before the transcription starts, so the progress
 # line can show the total from the first piece on.
 cut_files=()
@@ -58,8 +76,9 @@ cut_pieces=0
 cut_track() {
 	local t="$1" from to ms
 	mkdir -p "$pieces/$t"
-	"$vad_bin" -vm "$models/ggml-silero-v6.2.0.bin" -vsd 1000 -np -f "$dir/$t.wav" 2>/dev/null |
-		sed -n 's/.*start = \([0-9.]*\), end = \([0-9.]*\).*/\1 \2/p' >"$pieces/$t/list.txt"
+	"$vad_bin" -vm "$models/ggml-silero-v6.2.0.bin" -vsd 1000 -np -f "$dir/$t.wav" >"$pieces/$t/vad.txt" 2>/dev/null &
+	wait "$!"
+	sed -n 's/.*start = \([0-9.]*\), end = \([0-9.]*\).*/\1 \2/p' "$pieces/$t/vad.txt" >"$pieces/$t/list.txt"
 	cut_files=()
 	cut_pieces=0
 	while read -r from to; do
@@ -152,32 +171,10 @@ merge_tracks() {
 }
 
 # The monitor: a subshell that redraws the two lines while whisper-cli works, for both
-# tracks. It stops when the stop file appears (the main script touches it when whisper-cli
-# has failed or the script is ending). The last piece is the exception to the "within 2 s"
-# rule: 100% is drawn only when the ok file appears, so it never appears when whisper-cli
-# fails after its last piece; until then the two lines stay as they were.
+# tracks. The last piece is the exception to the 2 s: 100% is drawn only when the ok file
+# appears, so it never appears when whisper-cli fails after its last piece; until then the
+# two lines stay as they were.
 monitor_pid=""
-cli_pid=""
-# Ctrl+C: whisper-cli and the monitor run in the background, and bash lets background
-# commands ignore SIGINT, so the signal does not stop them. The trap stops them itself:
-# the stop file ends the monitor, the kill ends whisper-cli, both are waited for, and the
-# script exits with a code other than 0. No Done, no 100%, no transcript, and nothing it
-# started keeps running.
-on_interrupt() {
-	if [ -n "${pieces:-}" ] && [ -d "$pieces" ]; then
-		: >"$pieces/stop" 2>/dev/null || true
-	fi
-	if [ -n "${cli_pid:-}" ]; then
-		kill "$cli_pid" 2>/dev/null || true
-		wait "$cli_pid" 2>/dev/null || true
-	fi
-	if [ -n "${monitor_pid:-}" ]; then
-		kill "$monitor_pid" 2>/dev/null || true
-		wait "$monitor_pid" 2>/dev/null || true
-	fi
-	exit 130
-}
-trap on_interrupt INT
 monitor_loop() {
 	local f line n read_n prev sentence prev_sentence
 	read_n=0
@@ -195,9 +192,6 @@ monitor_loop() {
 			# A tab or another control character would take more than one column.
 			sentence="${line//[[:cntrl:]]/ }"
 		fi
-		if [ -e "$pieces/stop" ]; then
-			exit 0
-		fi
 		if [ "$n" -lt "$total_pieces" ]; then
 			if [ "$n" -ne "$prev" ] || [ "$sentence" != "$prev_sentence" ]; then
 				draw "$n" "$sentence"
@@ -205,7 +199,6 @@ monitor_loop() {
 				prev_sentence=$sentence
 			fi
 		elif [ -e "$pieces/ok" ]; then
-			# All the pieces are done and whisper-cli has ended well: 100%, once.
 			draw "$n" "$sentence"
 			exit 0
 		fi
@@ -214,9 +207,8 @@ monitor_loop() {
 }
 
 # whisper-cli runs once per track, with the same arguments as always; its whole output,
-# stdout and stderr, goes to the log, never to the terminal. The exec makes the caller
-# become whisper-cli itself: in the background, $! is whisper-cli's own pid, so Ctrl+C
-# kills exactly that process, and nothing sits between the script and it.
+# stdout and stderr, goes to the log, never to the terminal. With exec the background shell
+# becomes whisper-cli, so a kill reaches whisper-cli itself.
 run_whisper() {
 	exec "$cli" -m "$models/ggml-$model.bin" -l "$language" \
 		--vad -vm "$models/ggml-silero-v6.2.0.bin" -oj -np "$@" >>"$log" 2>&1
@@ -224,10 +216,7 @@ run_whisper() {
 
 # fail CODE MESSAGE: no 100%, no Done, no transcript; the last lines of the log say why.
 fail() {
-	if [ -n "$monitor_pid" ]; then
-		: >"$pieces/stop"
-		wait "$monitor_pid" || true
-	fi
+	stop_children
 	[ "$tty_mode" -eq 0 ] || printf '\n'
 	echo "transcribe.sh: $2; last lines of the log:" >&2
 	tail -5 "$log" >&2
@@ -250,13 +239,8 @@ for t in me others; do
 		echo "Transcribing $t.wav with $model, language $language: $((${#files[@]} / 2)) pieces…"
 	fi
 	status=0
-	if [ "$tty_mode" -eq 1 ]; then
-		run_whisper "${files[@]}" &
-		cli_pid=$!
-		wait "$cli_pid" || status=$?
-	else
-		( run_whisper "${files[@]}" ) || status=$?
-	fi
+	run_whisper "${files[@]}" &
+	wait "$!" || status=$?
 	[ "$status" -eq 0 ] || fail "$status" "whisper-cli failed with $status"
 	# A piece without its JSON would be a hole in the transcript that nobody sees.
 	for f in "${files[@]}"; do
@@ -267,13 +251,10 @@ for t in me others; do
 	done
 done
 
-# Both tracks ended well: the ok file lets the monitor draw 100% and stop on its own; the
-# stop file makes sure it never outlives the script.
+# Both tracks ended well: the ok file lets the monitor draw 100% and stop on its own.
 if [ -n "$monitor_pid" ]; then
 	: >"$pieces/ok"
 	wait "$monitor_pid" || true
-	: >"$pieces/stop"
-	monitor_pid=""
 fi
 
 merge_tracks >"$dir/transcript-$model.md"

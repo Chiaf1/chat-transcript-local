@@ -17,8 +17,8 @@ for c in tmux jq ffmpeg go; do
 done
 tmp=$(mktemp -d)
 cleanup() {
-	local s
-	pkill -f "$tmp/rec-" || true # what a wrong transcribe.sh left running
+	local s p
+	for p in $(pgrep -f "$tmp/rec-" || true); do kill "$p" 2>/dev/null || true; done # left by a wrong transcribe.sh
 	for s in "$tmp"/sock-*; do
 		[ ! -S "$s" ] || tmux -S "$s" kill-server 2>/dev/null || true
 	done
@@ -124,6 +124,7 @@ screen_ok() {
 END
 
 # Fake VAD: prints the planned pieces of the track, in the format of whisper.cpp.
+# FAKE_VAD_HOLD=track: stays 20 s on that track, and $RUN/held says that it is there.
 # FAKE_SHIFT=n: every piece starts n hundredths of a second later.
 cat >"$tmp/bin/whisper-vad-speech-segments" <<'END'
 #!/usr/bin/env bash
@@ -135,6 +136,10 @@ while [ $# -gt 0 ]; do
 done
 t=$(basename "$f" .wav)
 case " ${FAKE_SILENT:-} " in *" $t "*) exit 0 ;; esac
+if [ "$t" = "${FAKE_VAD_HOLD:-}" ]; then
+	: >"$RUN/held"
+	read -rt 20 <> <(:) || true
+fi
 n=0
 while read -r from to; do
 	echo "Speech segment $n: start = $((from + ${FAKE_SHIFT:-0})).00, end = $((to + ${FAKE_SHIFT:-0})).00"
@@ -299,12 +304,24 @@ END
 	tmux -S "$sock" kill-server
 }
 
-# interrupt_run PIECE [again]: Ctrl+C in the terminal while whisper-cli is on that piece. The
+# wait_held: waits until a fake program is in its long pause.
+wait_held() {
+	local i
+	for ((i = 0; i < 300; i++)); do
+		[ ! -e "$run/held" ] || break
+		sleep 0.1
+	done
+	sleep 0.5
+}
+
+# interrupt_run HOW HOLD [again]: stops the script in the terminal while a fake program is in
+# its pause, HOLD (FAKE_HOLD_AT=piece or FAKE_VAD_HOLD=track). HOW is ctrl-c, or the name of
+# a signal that is sent to the script alone, by its pid. The
 # runner gives the script its own process group, as an interactive shell does, so only the
 # script gets the Ctrl+C. With "again" the same recording is started again at once, on a clean
 # screen, with 5 pieces instead of 8; that run has its own folder, $run/again.
 interrupt_run() {
-	local i
+	local i pane
 	cat >"$run/runner.sh" <<'END'
 set -m
 trap : INT
@@ -321,16 +338,17 @@ exec sleep 600
 END
 	mkdir -p "$run/again"
 	echo 0 >"$run/again/done"
-	tty_start 60 FAKE_HOLD_AT="$1" AGAIN="${2:-}"
-	for ((i = 0; i < 300; i++)); do
-		[ ! -e "$run/held" ] || break
-		sleep 0.1
-	done
-	sleep 0.5
-	tmux -S "$sock" send-keys -t 0 C-c
+	tty_start 60 "$2" AGAIN="${3:-}"
+	wait_held
+	if [ "$1" = ctrl-c ]; then
+		tmux -S "$sock" send-keys -t 0 C-c
+	else
+		pane=$(tmux -S "$sock" display-message -p -t 0 '#{pane_pid}')
+		kill -s "$1" "$(pgrep -P "$pane")" # the only child of the runner is the script
+	fi
 	status=timeout
 	! wait_file 5 "$run/status" || status=$(cat "$run/status")
-	if [ -n "${2:-}" ]; then
+	if [ -n "${3:-}" ]; then
 		run="$run/again"
 		status=timeout
 		! wait_file 40 "$run/status" || status=$(cat "$run/status")
@@ -343,6 +361,27 @@ END
 	done
 	tmux -S "$sock" capture-pane -p -S - -t 0 >"$run/screen"
 	tmux -S "$sock" kill-server
+}
+
+# kill_pipe_run HOLD: kills the script, by its pid, when stdout is a file.
+kill_pipe_run() {
+	local pid i
+	: >"$run/calls"
+	echo 0 >"$run/done"
+	env RUN="$run" "$1" "$script" "$rec" >"$run/out" 2>"$run/err" </dev/null &
+	pid=$! # env becomes the script
+	wait_held
+	kill "$pid"
+	for ((i = 0; i < 30; i++)); do
+		left=$(pgrep -af "$rec" || true)
+		[ -n "$left" ] || break
+		sleep 0.1
+	done
+	status=timeout
+	if ! kill -0 "$pid" 2>/dev/null; then
+		status=0
+		wait "$pid" || status=$?
+	fi
 }
 # shellcheck source=/dev/null
 . "$tmp/screen.sh"
@@ -567,17 +606,34 @@ test_skip() {
 test_interrupt() {
 	echo "== Ctrl+C at piece $1 of 8 ($2)"
 	new_recording "interrupt$1"
-	interrupt_run "$1"
+	interrupt_run ctrl-c FAKE_HOLD_AT="$1"
 	check "Ctrl+C sent while whisper-cli works" interrupted
 	check "exit code other than 0, within 5 s" status_not_0
 	check "nothing left running after 3 s" nothing_left
 	check "no Done, no 100%, no transcript" no_success_shown "$run/raw"
 }
 
+# test_kill NAME HOLD SIGNAL: SIGNAL "pipe" means TERM with stdout in a file.
+test_kill() {
+	echo "== the script is killed ($1)"
+	new_recording "kill-$1"
+	if [ "$3" = pipe ]; then
+		kill_pipe_run "$2"
+	else
+		interrupt_run "$3" "$2"
+		cp "$run/raw" "$run/out"
+		: >"$run/err"
+	fi
+	check "killed while a program works" interrupted
+	check "exit code other than 0" status_not_0
+	check "nothing left running after 3 s" nothing_left
+	check "no Done, no 100%, no transcript" no_success_shown "$run/out" "$run/err"
+}
+
 test_again() {
 	echo "== started again right after Ctrl+C: 5 pieces, the first run had 8"
 	new_recording again
-	interrupt_run 3 again
+	interrupt_run ctrl-c FAKE_HOLD_AT=3 again
 	check "exit 0" status_is 0
 	check "after each piece: one progress line, with the new total" no_late 5
 	check "at the end: 100% of 5 pieces, once" final_ok 5 60 me-0000012000
@@ -653,6 +709,11 @@ scenario faillast test_fail_last
 scenario skip test_skip
 scenario interrupt3 test_interrupt 3 "first track"
 scenario interrupt7 test_interrupt 7 "second track"
+scenario kill-term test_kill term-terminal FAKE_HOLD_AT=3 TERM
+scenario kill-hup test_kill hup-terminal FAKE_HOLD_AT=7 HUP
+scenario kill-pipe test_kill term-file FAKE_HOLD_AT=3 pipe
+scenario kill-vad test_kill term-vad FAKE_VAD_HOLD=others pipe
+scenario vad-ctrl-c test_kill ctrl-c-vad FAKE_VAD_HOLD=me ctrl-c
 scenario again test_again
 scenario options test_options
 scenario docs test_docs
