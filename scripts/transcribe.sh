@@ -217,33 +217,30 @@ json_last_text() {
 }
 
 # The monitor: a subshell that redraws the two lines while whisper-cli works, for both
-# tracks. It stops when all the pieces have their complete JSON, or when the stop file
-# appears (the main script touches it when whisper-cli has failed).
+# tracks. It stops when the stop file appears (the main script touches it when whisper-cli
+# has failed or the script is ending). The last piece is the exception to the "within 2 s"
+# rule: 100% is drawn only when the ok file appears, so it never appears when whisper-cli
+# fails after its last piece; until then the two lines stay as they were.
 monitor_pid=""
 monitor_loop() {
-	local t f text rc found incomplete n prev sentence prev_sentence
+	local t f text found n prev sentence prev_sentence
 	prev=-1
 	sentence=""
 	prev_sentence=""
 	while :; do
 		n=0
-		incomplete=0
 		found=""
 		for t in me others; do
 			for f in "$pieces/$t"/*.wav.json; do
 				[ -e "$f" ] || continue
 				n=$((n + 1))
+				# A half-written JSON or one without speech simply gives no text; the
+				# piece still counts, and a half-written file is read again later.
 				if text=$(json_last_text "$f"); then
-					# A complete JSON with speech: the pieces are read in the order
-					# they were transcribed, so the last text is the last sentence.
+					# The pieces are read in the order they were transcribed, so the
+					# last text is the last sentence.
 					if [ -n "$text" ]; then
 						found="$text"
-					fi
-				else
-					rc=$?
-					# 2: half-written, it will be read again; 1: no speech, no text.
-					if [ "$rc" -eq 2 ]; then
-						incomplete=1
 					fi
 				fi
 			done
@@ -251,12 +248,18 @@ monitor_loop() {
 		if [ -n "$found" ]; then
 			sentence="$found"
 		fi
-		if [ "$n" -ne "$prev" ] || [ "$sentence" != "$prev_sentence" ]; then
-			draw "$n" "$sentence"
-			prev=$n
-			prev_sentence=$sentence
+		if [ -e "$pieces/stop" ]; then
+			exit 0
 		fi
-		if [ -e "$pieces/stop" ] || { [ "$n" -ge "$total_pieces" ] && [ "$incomplete" -eq 0 ]; }; then
+		if [ "$n" -lt "$total_pieces" ]; then
+			if [ "$n" -ne "$prev" ] || [ "$sentence" != "$prev_sentence" ]; then
+				draw "$n" "$sentence"
+				prev=$n
+				prev_sentence=$sentence
+			fi
+		elif [ -e "$pieces/ok" ]; then
+			# All the pieces are done and whisper-cli has ended well: 100%, once.
+			draw "$n" "$sentence"
 			exit 0
 		fi
 		sleep 0.2
@@ -311,11 +314,12 @@ for t in me others; do
 	done
 done
 
-# The monitor stops on its own when the last piece is done; the stop file makes sure it
-# never outlives the script.
+# Both tracks ended well: the ok file lets the monitor draw 100% and stop on its own; the
+# stop file makes sure it never outlives the script.
 if [ -n "$monitor_pid" ]; then
-	: >"$pieces/stop"
+	: >"$pieces/ok"
 	wait "$monitor_pid" || true
+	: >"$pieces/stop"
 	monitor_pid=""
 fi
 
