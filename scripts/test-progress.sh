@@ -252,7 +252,7 @@ END
 # --- the single checks ---
 
 status_is() { [ "$status" = "$1" ] || { echo "exit $status, expected $1"; tail -5 "$run/err" 2>/dev/null; return 1; }; }
-status_not_0() { [ "$status" != 0 ] && [ "$status" != timeout ] || { echo "exit $status"; return 1; }; }
+status_not_0() { case "$status" in 0 | timeout) echo "exit $status"; return 1 ;; esac; }
 same_transcript() { diff "$tmp/expected.md" "$rec/transcript-large-v3-turbo.md"; }
 
 # no_late TOTAL: every piece was transcribed, and the screen was right after each one.
@@ -277,7 +277,10 @@ progress_history() {
 	local prev=-1 pct n total seen=0
 	while read -r pct n total; do
 		[ "$n" -ge "$prev" ] || { echo "went back from $prev to $n pieces"; return 1; }
-		[ "$total" -eq 8 ] && [ "$pct" -eq $((n * 100 / total)) ] || { echo "wrong: $pct% ($n/$total pieces)"; return 1; }
+		if [ "$total" -ne 8 ] || [ "$pct" -ne $((n * 100 / total)) ]; then
+			echo "wrong: $pct% ($n/$total pieces)"
+			return 1
+		fi
 		prev=$n
 		seen=1
 	done < <(grep -aoE '[0-9]+% \([0-9]+/[0-9]+ pieces\)' "$run/raw" | tr -c '0-9\n' ' ')
