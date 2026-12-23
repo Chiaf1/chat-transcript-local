@@ -6,7 +6,7 @@
 #
 #   home-paths  no absolute home path (/home/<user>, /Users/<user>) and no ~/ path
 #               except the prefixes in scripts/home-paths-allowed.txt
-#   media       no audio, whisper output or transcript tracked; no file over 200 kB
+#   media       no audio, whisper output, log or transcript tracked; no file over 200 kB
 #   rm          no rm command in scripts/ or hooks/ except the one inside safe_rm
 #               (scripts/config.sh): scripts delete only through safe_rm
 #   names       no word of the private list, in content or file names. The list is
@@ -58,8 +58,8 @@ check_media() {
 	local bad=0 f size
 	while IFS= read -r f; do
 		case "$f" in
-		*.wav | *.mka | *.flac | *.ogg | *.mp3 | *.opus | *.m4a | *.srt | *.vtt | *.json | transcript*.md | */transcript*.md)
-			echo "media: $f looks like audio or a transcript: it must not be in the repo"
+		*.wav | *.mka | *.flac | *.ogg | *.mp3 | *.opus | *.m4a | *.srt | *.vtt | *.json | *.log | transcript*.md | */transcript*.md)
+			echo "media: $f looks like audio, a log or a transcript: it must not be in the repo"
 			bad=1
 			;;
 		esac

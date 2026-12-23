@@ -7,7 +7,7 @@ Are you an agent? Read this file and the README. The maintainer's working method
 ## Repo rules
 
 1. **No audio, transcripts or real names in the repo.** Recordings and transcripts live in `recordings_dir` (default `~/recordings`), outside any repo. `scripts/check-repo.sh` blocks:
-   - audio and transcript files;
+   - audio, transcript and log files (a log holds the conversation too);
    - files over 200 kB;
    - absolute home paths;
    - words from the private list `~/.config/chat-transcript-local/forbidden-words.txt`.
@@ -24,8 +24,10 @@ make check
 
 It runs ShellCheck, gofmt, go vet, go test, `scripts/check-repo.sh` and `scripts/test-checks.sh`.
 
+`make check-progress` tests what `transcribe.sh` shows while it works, with fake programs inside tmux. It is separate, so that commits stay fast: run it before pushing a change to `transcribe.sh` or `cmd/merge`.
+
 - **Hooks:** `hooks/pre-commit` runs `make check`, and `hooks/commit-msg` checks the commit message against the private list. Enable them once per clone with `git config core.hooksPath hooks`. If `git config --get core.hooksPath` does not print `hooks`, run `make check` by hand before every commit.
-- **CI:** GitHub Actions (`.github/workflows/check.yml`) runs `make check` with `CI=true`, which skips only the private-list check.
+- **CI:** GitHub Actions (`.github/workflows/check.yml`) runs `make check` with `CI=true`, which skips only the private-list check, and then `make check-progress`.
 
 ## Success criterion (written on 2026-12-13, before the tests)
 

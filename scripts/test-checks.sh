@@ -7,6 +7,10 @@ set -euo pipefail
 src="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/config.sh
 . "$src/scripts/config.sh"
+# In a hook git sets GIT_INDEX_FILE (and others) for the repo being committed: they must not
+# reach the throwaway repos, or `git commit -a` fails with "invalid object".
+# shellcheck disable=SC2046 # one variable name per word, on purpose
+unset $(git rev-parse --local-env-vars)
 tmp=$(mktemp -d)
 trap 'safe_rm "$tmp"' EXIT
 failures=0
@@ -78,6 +82,11 @@ fresh
 echo "[00:00:01] Me: hello" >"$tmp/repo/transcript-large-v3-turbo.md"
 git -C "$tmp/repo" add -f transcript-large-v3-turbo.md
 expect FAIL "transcript tracked" media
+
+fresh
+echo "[00:00:00.000 --> 00:00:02.000]   hello" >"$tmp/repo/transcribe-small.log"
+git -C "$tmp/repo" add -f transcribe-small.log
+expect FAIL "log with the conversation tracked" media
 
 fresh
 head -c 300000 /dev/zero >"$tmp/repo/big.bin"

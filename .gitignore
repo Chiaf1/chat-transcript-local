@@ -9,6 +9,7 @@
 *.srt
 *.vtt
 *.json
+*.log
 transcript*.md
 recordings/
 # Built binaries
