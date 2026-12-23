@@ -1,4 +1,4 @@
-# Runs `make check` on every push and pull request. No GPU, no models, no private list:
+# Runs `make check` and `make check-progress` on every push and pull request. No GPU, no models, no private list:
 # CI=true (set by GitHub Actions) makes check-repo.sh skip only the private-names check.
 name: check
 
@@ -21,3 +21,8 @@ jobs:
       # ShellCheck is preinstalled on the ubuntu-24.04 image (0.9.0 there, 0.11.0 locally).
       - run: shellcheck --version
       - run: make check
+      # A real terminal with fake programs: no models and no audio are downloaded.
+      - name: Install what make check-progress needs
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends tmux jq ffmpeg
+      - run: make check-progress
+        timeout-minutes: 5

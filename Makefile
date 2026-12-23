@@ -7,8 +7,8 @@ check:
 	scripts/check-repo.sh
 	scripts/test-checks.sh
 
-# What transcribe.sh shows while it works. Not in `check`: it fails until the task in
-# COMPITO-percentuale.md is done. Needs tmux, jq and ffmpeg.
+# What transcribe.sh shows while it works. Not in `check`, so commits stay fast: CI runs it
+# as a separate step. Needs tmux, jq and ffmpeg.
 check-progress:
 	scripts/test-progress.sh
 

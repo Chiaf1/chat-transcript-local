@@ -150,7 +150,8 @@ Every rule is a command that runs on its own, not a sentence in a document:
   - `scripts/check-repo.sh`: no absolute home paths, no audio, transcripts or files over 200 kB tracked, no word from a private list of real names, no `rm` in the scripts outside `safe_rm`;
   - `scripts/test-checks.sh`, which plants one violation for each check in a throwaway repo and expects it to fail.
 - **Git hooks** (`git config core.hooksPath hooks`): `pre-commit` runs `make check`, and `commit-msg` checks the message against the private list.
-- **GitHub Actions** runs `make check` on every push and pull request, without GPU, models or the private list (the names check is skipped there, as `CI=true`).
+- **`make check-progress`** runs `transcribe.sh` with fake programs in a real terminal (tmux): the two lines, failures, Ctrl+C and `kill`. It needs tmux, jq and ffmpeg, and the hooks do not run it.
+- **GitHub Actions** runs `make check` and `make check-progress` on every push and pull request, without GPU, models or the private list (the names check is skipped there, as `CI=true`).
 
 The private list lives outside the repo, in `~/.config/chat-transcript-local/forbidden-words.txt`, one word per line. Locally the check fails if the list is missing.
 
