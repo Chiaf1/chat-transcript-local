@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Tests what transcribe.sh shows while it works (see COMPITO-percentuale.md), with a fake
-# whisper-cli and a fake VAD: no models, no GPU, no real audio (ffmpeg makes the tracks).
-# The terminal is a real one: tmux, on a private socket, with a fixed size. After each
-# piece but the last the fake whisper-cli waits until the screen is right, so the lines must
-# appear while it is still running. After the last piece it does not wait: 100% is right only
-# once whisper-cli has ended well (COMPITO-correzioni.md). Run by `make check-progress`; needs tmux, jq and ffmpeg.
+# Tests what transcribe.sh shows while it works and what it leaves when it is stopped, with
+# a fake whisper-cli and a fake VAD: no models, no GPU, no real audio (ffmpeg makes the
+# tracks). The terminal is a real one: tmux, on a private socket, with a fixed size. After
+# each piece but the last the fake whisper-cli waits until the screen is right, so the lines
+# must appear while it is still running. After the last piece it does not wait: 100% is right
+# only once whisper-cli has ended well. Run by `make check-progress`; needs tmux, jq and ffmpeg.
 set -euo pipefail
 export LC_ALL=C.UTF-8 # characters, not bytes, when a sentence is measured
 unset TMUX COLUMNS LINES
